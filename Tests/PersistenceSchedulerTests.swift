@@ -3,6 +3,39 @@ import XCTest
 
 final class PersistenceSchedulerTests: XCTestCase {
 
+    private final class Snapshot {}
+
+    func testReplacingAndCancellingReleaseSnapshotsImmediately() {
+        let scheduler = PersistenceScheduler<Snapshot>(debounce: 60) { _ in XCTFail() }
+        var first: Snapshot? = Snapshot()
+        var second: Snapshot? = Snapshot()
+        weak var previous = first
+        weak var next = second
+        scheduler.schedule(first!)
+        first = nil
+        XCTAssertNotNil(previous)
+        scheduler.schedule(second!)
+        second = nil
+        XCTAssertNil(previous)
+        XCTAssertNotNil(next)
+        scheduler.cancel()
+        XCTAssertNil(next)
+    }
+
+    func testCompletedWorkReleasesSnapshot() {
+        let queue = DispatchQueue(label: "test.release")
+        let saved = expectation(description: "persisted")
+        let scheduler = PersistenceScheduler<Snapshot>(queue: queue, debounce: 0) { _ in saved.fulfill() }
+        var snapshot: Snapshot? = Snapshot()
+        weak var reference = snapshot
+        scheduler.schedule(snapshot!)
+        snapshot = nil
+        wait(for: [saved], timeout: 1)
+        queue.sync {}
+        XCTAssertNil(reference)
+        XCTAssertFalse(scheduler.hasPending)
+    }
+
     func testScheduleFiresAfterDebounce() {
         let exp = expectation(description: "persist called")
         var persistedValue: Int?

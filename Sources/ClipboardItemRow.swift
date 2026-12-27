@@ -60,9 +60,7 @@ enum SecretMasker {
         #"\b\d{4}[- ]?\d{4}[- ]?\d{4}[- ]?\d{4}\b"#,
     ]
 
-    private static var regexes: [NSRegularExpression] {
-        patterns.compactMap { try? NSRegularExpression(pattern: $0) }
-    }
+    private static let regexes = patterns.compactMap { try? NSRegularExpression(pattern: $0) }
 
     private static func maskLongToken(_ token: String) -> String? {
         let t = token.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -75,7 +73,7 @@ enum SecretMasker {
 
     private static let maskCache: NSCache<NSString, NSString> = {
         let c = NSCache<NSString, NSString>()
-        c.countLimit = 2_048
+        c.countLimit = 256
         return c
     }()
     private static let noMaskSentinel: NSString = "\u{1}"
@@ -88,6 +86,7 @@ enum SecretMasker {
 
     static func masked(_ text: String) -> String? {
         let key = text as NSString
+        guard key.length <= 1024 else { return computeMask(text) }
         if let hit = maskCache.object(forKey: key) {
             return hit == noMaskSentinel ? nil : hit as String
         }
@@ -148,7 +147,7 @@ struct ClipboardItemRow: View {
 
     private static let codeVerdictCache: NSCache<NSString, NSNumber> = {
         let c = NSCache<NSString, NSNumber>()
-        c.countLimit = 2_048
+        c.countLimit = 256
         return c
     }()
 
@@ -156,7 +155,7 @@ struct ClipboardItemRow: View {
         let key = content as NSString
         if let hit = codeVerdictCache.object(forKey: key) { return hit.boolValue }
         let verdict = PasteAdapterUtils.looksLikeCode(content)
-        codeVerdictCache.setObject(NSNumber(value: verdict), forKey: key)
+        if key.length <= 1024 { codeVerdictCache.setObject(NSNumber(value: verdict), forKey: key) }
         return verdict
     }
 

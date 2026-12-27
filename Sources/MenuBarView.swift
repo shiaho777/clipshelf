@@ -34,7 +34,7 @@ struct MenuBarView: View {
     @State private var selectionOrder: [UUID] = []
     @State private var showAppFilters = false
     @State private var filterByCurrentApp = false
-    @State private var historyRefresh: DispatchWorkItem?
+    @State private var lastRevision: UInt64?
     @State private var showOnboarding = !UserDefaults.standard.bool(forKey: "hasCompletedOnboarding")
     @State private var diffPair: DiffPair?
     @State private var unlockedItemIDs: Set<UUID> = []
@@ -279,21 +279,6 @@ struct MenuBarView: View {
         }
         .padding(.vertical, 4)
         .padding(.horizontal, 6)
-        .task(id: filteredItems.map(\.id)) {
-            let pairs: [(String, URL)] = filteredItems.compactMap { item in
-                guard item.type == .image,
-                      let url = clipboardManager.imageFileURL(for: item) else { return nil }
-                return (url.lastPathComponent, url)
-            }
-            guard !pairs.isEmpty else { return }
-            await Task.detached(priority: .utility) {
-                for (fileName, url) in pairs where !Task.isCancelled {
-                    _ = ImageCache.shared.thumbnailData(for: fileName, maxPixelSize: 160) {
-                        try? Data(contentsOf: url, options: [.mappedIfSafe])
-                    }
-                }
-            }.value
-        }
     }
 
     @ViewBuilder
@@ -691,7 +676,6 @@ struct MenuBarView: View {
             }
         }
         .onDisappear {
-            historyRefresh?.cancel()
             search.cancel()
         }
         .onChange(of: searchText) { _ in
@@ -707,15 +691,16 @@ struct MenuBarView: View {
             }
             updateFilteredItems(reset: true)
         }
-        .onReceive(clipboardManager.$historyRevision) { _ in
-            historyRefresh?.cancel()
+        .task(id: clipboardManager.historyRevision) {
+            let revision = clipboardManager.historyRevision
+            let previous = lastRevision
+            lastRevision = revision
+            guard let previous, previous != revision else { return }
             search.cancel()
-            let task = DispatchWorkItem {
-                cachedAppFilters = ClipboardPanelSearch.appFilters(from: clipboardManager.items)
-                updateFilteredItems()
-            }
-            historyRefresh = task
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05, execute: task)
+            try? await Task.sleep(nanoseconds: 50_000_000)
+            guard !Task.isCancelled else { return }
+            cachedAppFilters = ClipboardPanelSearch.appFilters(from: clipboardManager.items)
+            updateFilteredItems()
         }
         .popupWindow(item: $previewItem, size: WindowLayout.previewSize) { item in
             PreviewSheet(

@@ -94,7 +94,6 @@ enum ClipboardImageStoragePreparation {
 final class ClipboardImageManager {
     private let imageStore: ClipboardImageStore
     private let ocrService: OCRServiceProtocol
-    private let imagePrefetchQueue = DispatchQueue(label: "ClipShelf.imagePrefetch", qos: .utility)
     private let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "ClipShelf", category: "ImageManager")
 
     init(imageStore: ClipboardImageStore, ocrService: OCRServiceProtocol) {
@@ -104,10 +103,13 @@ final class ClipboardImageManager {
 
     func resolvedImage(for item: ClipboardItem) -> NSImage? {
         guard item.type == .image else { return nil }
-        if let data = imageData(for: item) {
+        if let data = item.imageData {
             return ImageCache.shared.image(for: item.id, data: data, fileName: item.imageFileName)
         }
-        return nil
+        guard let fileName = item.imageFileName else { return nil }
+        return ImageCache.shared.image(for: item.id, fileName: fileName) {
+            imageStore.imageData(for: fileName)
+        }
     }
 
     func imageData(for item: ClipboardItem) -> Data? {
@@ -124,9 +126,7 @@ final class ClipboardImageManager {
         if imageStore is FileClipboardImageStore {
             let url = imageStore.fileURL(for: fileName)
             return await Task.detached(priority: .utility) {
-                ImageCache.shared.data(for: fileName) {
-                    try? Data(contentsOf: url, options: [.mappedIfSafe])
-                }
+                try? Data(contentsOf: url, options: [.mappedIfSafe])
             }.value
         }
         return imageData(for: item)
@@ -207,10 +207,6 @@ final class ClipboardImageManager {
             logger.error("Failed to save image file: \(saveError)")
         }
         return prepared
-    }
-
-    func cacheImage(id: UUID, data: Data, fileName: String?) {
-        _ = ImageCache.shared.image(for: id, data: data, fileName: fileName)
     }
 
     func removeImages(

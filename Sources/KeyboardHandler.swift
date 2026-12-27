@@ -46,6 +46,8 @@ class KeyboardHandlerView: NSView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        NotificationCenter.default.removeObserver(self, name: NSWindow.didBecomeKeyNotification, object: nil)
+        guard let window else { return }
         NotificationCenter.default.addObserver(
             self, selector: #selector(windowFocusChanged),
             name: NSWindow.didBecomeKeyNotification, object: window

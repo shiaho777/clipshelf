@@ -51,6 +51,11 @@ private final class PopupPanel: NSPanel {
 }
 
 enum PopupPresentation {
+    @MainActor
+    static var hasVisiblePopup: Bool {
+        NSApp.windows.contains { $0 is PopupPanel && $0.isVisible }
+    }
+
     static func present(_ panel: NSPanel) {
         let finalFrame = panel.frame
         let shrunk = NSRect(
@@ -120,13 +125,16 @@ private struct WindowConfigurator: NSViewRepresentable {
 
     private func scheduleConfigure(view: NSView, context: Context) {
         guard !context.coordinator.didConfigure else { return }
-        context.coordinator.pendingWorkItem?.cancel()
-        let work = DispatchWorkItem {
-            guard !context.coordinator.didConfigure, let window = view.window else { return }
+        let coordinator = context.coordinator
+        coordinator.pendingWorkItem?.cancel()
+        let work = DispatchWorkItem { [weak coordinator, weak view] in
+            guard let coordinator, !coordinator.didConfigure else { return }
+            coordinator.pendingWorkItem = nil
+            guard let window = view?.window else { return }
+            coordinator.didConfigure = true
             configure(window)
-            context.coordinator.didConfigure = true
         }
-        context.coordinator.pendingWorkItem = work
+        coordinator.pendingWorkItem = work
         DispatchQueue.main.async(execute: work)
     }
 }
@@ -247,6 +255,10 @@ private struct BoolPopupWindowPresenter<PopupContent: View>: NSViewRepresentable
         context.coordinator.isPresented = $isPresented
         context.coordinator.updateWindow()
     }
+
+    static func dismantleNSView(_ nsView: NSView, coordinator: Coordinator) {
+        coordinator.closeWindow()
+    }
 }
 
 private struct ItemPopupWindowPresenter<Item: Identifiable, PopupContent: View>: NSViewRepresentable {
@@ -359,6 +371,10 @@ private struct ItemPopupWindowPresenter<Item: Identifiable, PopupContent: View>:
         context.coordinator.anchorView = nsView
         context.coordinator.item = $item
         context.coordinator.updateWindow()
+    }
+
+    static func dismantleNSView(_ nsView: NSView, coordinator: Coordinator) {
+        coordinator.closeWindow()
     }
 }
 

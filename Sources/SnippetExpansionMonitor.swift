@@ -41,10 +41,10 @@ final class SnippetExpansionMonitor {
             place: .headInsertEventTap,
             options: .defaultTap,
             eventsOfInterest: mask,
-            callback: { _, _, event, refcon -> Unmanaged<CGEvent>? in
-                guard let refcon = refcon else { return Unmanaged.passRetained(event) }
+            callback: { _, type, event, refcon -> Unmanaged<CGEvent>? in
+                guard type == .keyDown, let refcon else { return Unmanaged.passUnretained(event) }
                 let monitor = Unmanaged<SnippetExpansionMonitor>.fromOpaque(refcon).takeUnretainedValue()
-                return monitor.handleEvent(event)
+                return MainActor.assumeIsolated { monitor.handleEvent(event) }
             },
             userInfo: refcon
         ) else {
@@ -56,7 +56,7 @@ final class SnippetExpansionMonitor {
         eventTap = tap
         runLoopSource = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
         if let source = runLoopSource {
-            CFRunLoopAddSource(CFRunLoopGetCurrent(), source, .commonModes)
+            CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
         }
         CGEvent.tapEnable(tap: tap, enable: true)
         isActive = true
@@ -68,7 +68,7 @@ final class SnippetExpansionMonitor {
             CGEvent.tapEnable(tap: tap, enable: false)
         }
         if let source = runLoopSource {
-            CFRunLoopRemoveSource(CFRunLoopGetCurrent(), source, .commonModes)
+            CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes)
         }
         eventTap = nil
         runLoopSource = nil
@@ -76,45 +76,39 @@ final class SnippetExpansionMonitor {
         isActive = false
     }
 
-    private nonisolated func handleEvent(_ event: CGEvent) -> Unmanaged<CGEvent>? {
+    func handleEvent(_ event: CGEvent) -> Unmanaged<CGEvent> {
+        let original = Unmanaged.passUnretained(event)
+        guard !snippetManager.snippets.isEmpty else {
+            inputBuffer = ""
+            return original
+        }
         if event.getIntegerValueField(.eventSourceUserData) == Self.syntheticEventMarker {
-            return Unmanaged.passRetained(event)
+            return original
         }
         if IsSecureEventInputEnabled() {
-            MainActor.assumeIsolated { inputBuffer = "" }
-            return Unmanaged.passRetained(event)
+            inputBuffer = ""
+            return original
         }
         let flags = event.flags
-        if flags.contains(.maskCommand) || flags.contains(.maskControl) {
-            return Unmanaged.passRetained(event)
+        guard !flags.contains(.maskCommand), !flags.contains(.maskControl) else { return original }
+        if Self.resetKeys.contains(Int(event.getIntegerValueField(.keyboardEventKeycode))) {
+            inputBuffer = ""
+            return original
         }
-        let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
-
-        if isResetKey(Int(keyCode)) {
-            MainActor.assumeIsolated { inputBuffer = "" }
-            return Unmanaged.passRetained(event)
-        }
-
         var length = 0
         var chars = [UniChar](repeating: 0, count: 4)
-        event.keyboardGetUnicodeString(maxStringLength: 4, actualStringLength: &length, unicodeString: &chars)
-        guard length > 0 else { return Unmanaged.passRetained(event) }
-        let typed = String(utf16CodeUnits: chars, count: length)
-
-        MainActor.assumeIsolated {
-            inputBuffer.append(typed)
-            if inputBuffer.count > maxBufferLength {
-                inputBuffer = String(inputBuffer.suffix(maxBufferLength))
-            }
-
-            if let match = findMatch() {
-                deleteBackward(count: match.shortcut!.count)
-                insertText(match.content)
-                inputBuffer = ""
-            }
+        event.keyboardGetUnicodeString(maxStringLength: chars.count, actualStringLength: &length, unicodeString: &chars)
+        guard length > 0, length <= chars.count else { return original }
+        inputBuffer.append(String(utf16CodeUnits: chars, count: length))
+        if inputBuffer.count > maxBufferLength {
+            inputBuffer = String(inputBuffer.suffix(maxBufferLength))
         }
-
-        return Unmanaged.passRetained(event)
+        if let match = findMatch(), let shortcut = match.shortcut {
+            deleteBackward(count: shortcut.count)
+            insertText(match.content)
+            inputBuffer = ""
+        }
+        return original
     }
 
     private func findMatch() -> Snippet? {
@@ -127,16 +121,13 @@ final class SnippetExpansionMonitor {
         return nil
     }
 
-    private nonisolated func isResetKey(_ keyCode: Int) -> Bool {
-        let resetKeys: Set<Int> = [
-            kVK_Return, kVK_ANSI_KeypadEnter, kVK_Escape, kVK_Tab,
-            kVK_UpArrow, kVK_DownArrow, kVK_LeftArrow, kVK_RightArrow,
-            kVK_Home, kVK_End, kVK_PageUp, kVK_PageDown, kVK_Delete,
-        ]
-        return resetKeys.contains(keyCode)
-    }
+    private static let resetKeys: Set<Int> = [
+        kVK_Return, kVK_ANSI_KeypadEnter, kVK_Escape, kVK_Tab,
+        kVK_UpArrow, kVK_DownArrow, kVK_LeftArrow, kVK_RightArrow,
+        kVK_Home, kVK_End, kVK_PageUp, kVK_PageDown, kVK_Delete,
+    ]
 
-    private nonisolated func deleteBackward(count: Int) {
+    private func deleteBackward(count: Int) {
         for _ in 0..<count {
             if let down = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_Delete), keyDown: true),
                let up = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_Delete), keyDown: false) {
@@ -148,7 +139,7 @@ final class SnippetExpansionMonitor {
         }
     }
 
-    private nonisolated func insertText(_ template: String) {
+    private func insertText(_ template: String) {
         NotificationCenter.default.post(name: .clipboardSuppressCapture, object: nil)
         let pb = NSPasteboard.general
         let savedTypes = pb.types ?? []

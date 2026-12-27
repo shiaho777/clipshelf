@@ -25,17 +25,17 @@ class ImageCache {
     init() {
         let scale = Self.memoryScaleFactor()
         func scaled(_ bytes: Int) -> Int { Int(Double(bytes) * scale) }
-        itemCache.countLimit = 600
-        itemCache.totalCostLimit = scaled(192 * 1024 * 1024)
-        sharedFileCache.countLimit = 600
-        sharedFileCache.totalCostLimit = scaled(192 * 1024 * 1024)
-        thumbnailCache.countLimit = 2_000
-        thumbnailCache.totalCostLimit = scaled(128 * 1024 * 1024)
-        thumbnailDataCache.countLimit = 2_000
-        thumbnailDataCache.totalCostLimit = scaled(64 * 1024 * 1024)
-        sharedDataCache.countLimit = 300
-        sharedDataCache.totalCostLimit = scaled(128 * 1024 * 1024)
-        
+        itemCache.countLimit = 8
+        itemCache.totalCostLimit = scaled(2 * 1024 * 1024)
+        sharedFileCache.countLimit = 8
+        sharedFileCache.totalCostLimit = scaled(4 * 1024 * 1024)
+        thumbnailCache.countLimit = 48
+        thumbnailCache.totalCostLimit = scaled(4 * 1024 * 1024)
+        thumbnailDataCache.countLimit = 64
+        thumbnailDataCache.totalCostLimit = scaled(2 * 1024 * 1024)
+        sharedDataCache.countLimit = 8
+        sharedDataCache.totalCostLimit = scaled(2 * 1024 * 1024)
+
         memoryPressureSource = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
         memoryPressureSource?.setEventHandler { [weak self] in
             self?.clearAll()
@@ -54,7 +54,7 @@ class ImageCache {
         thumbnailDataCache.removeAllObjects()
         sharedDataCache.removeAllObjects()
         lock.withLock {
-            thumbnailKeysByFileName.removeAll(keepingCapacity: true)
+            thumbnailKeysByFileName.removeAll()
         }
     }
 
@@ -67,36 +67,31 @@ class ImageCache {
         }
     }
     
-    func image(for id: UUID, data: Data?, fileName: String? = nil) -> NSImage? {
-        let key = id.uuidString as NSString
-        if let cached = itemCache.object(forKey: key) { return cached }
-        if let fileName, let shared = sharedFileCache.object(forKey: fileName as NSString) {
-            itemCache.setObject(shared, forKey: key)
-            return shared
+    private func cacheImage(_ image: NSImage, bytes: Int, key: NSString, in cache: NSCache<NSString, NSImage>) {
+        var cost = bytes
+        for rep in image.representations {
+            let width = max(1, rep.pixelsWide)
+            let height = max(1, rep.pixelsHigh)
+            guard width <= (cache.totalCostLimit - cost) / 4 / height else { return }
+            cost += width * height * 4
         }
-        guard let data else { return nil }
-        if let fileName {
-            sharedDataCache.setObject(data as NSData, forKey: fileName as NSString, cost: data.count)
+        if cost <= cache.totalCostLimit {
+            cache.setObject(image, forKey: key, cost: cost)
         }
-        guard let img = NSImage(data: data) else { return nil }
-        let cost = data.count
-        itemCache.setObject(img, forKey: key, cost: cost)
-        if let fileName {
-            sharedFileCache.setObject(img, forKey: fileName as NSString, cost: cost)
-        }
-        return img
     }
-    
+
+    func image(for id: UUID, data: Data?, fileName: String? = nil) -> NSImage? {
+        let cache = fileName == nil ? itemCache : sharedFileCache
+        let key = (fileName ?? id.uuidString) as NSString
+        if let cached = cache.object(forKey: key) { return cached }
+        guard let data, let image = NSImage(data: data) else { return nil }
+        cacheImage(image, bytes: data.count, key: key, in: cache)
+        return image
+    }
+
     func image(for id: UUID, fileName: String, dataLoader: () -> Data?) -> NSImage? {
-        let idKey = id.uuidString as NSString
-        if let cached = itemCache.object(forKey: idKey) { return cached }
-        let fileKey = fileName as NSString
-        if let shared = sharedFileCache.object(forKey: fileKey) {
-            itemCache.setObject(shared, forKey: idKey)
-            return shared
-        }
-        guard let data = data(for: fileName, loader: dataLoader) else { return nil }
-        return image(for: id, data: data, fileName: fileName)
+        if let cached = cachedSharedImage(for: fileName) { return cached }
+        return image(for: id, data: dataLoader(), fileName: fileName)
     }
 
     func cachedSharedImage(for fileName: String) -> NSImage? {
@@ -108,8 +103,8 @@ class ImageCache {
         if let cached = thumbnailCache.object(forKey: cacheKey) {
             return cached
         }
-        guard let data = data(for: fileName, loader: dataLoader),
-              let source = CGImageSourceCreateWithData(data as CFData, nil),
+        guard let data = dataLoader(),
+              let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
               let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, [
                 kCGImageSourceCreateThumbnailFromImageAlways: true,
                 kCGImageSourceShouldCacheImmediately: true,
@@ -136,8 +131,8 @@ class ImageCache {
             }
             return diskData
         }
-        guard let data = data(for: fileName, loader: dataLoader),
-              let source = CGImageSourceCreateWithData(data as CFData, nil),
+        guard let data = dataLoader(),
+              let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
               let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, [
                 kCGImageSourceCreateThumbnailFromImageAlways: true,
                 kCGImageSourceShouldCacheImmediately: true,
@@ -166,7 +161,7 @@ class ImageCache {
         }
         guard let data = thumbnailDataCache.object(forKey: cacheKey),
               let image = NSImage(data: data as Data) else { return nil }
-        thumbnailCache.setObject(image, forKey: cacheKey, cost: data.length)
+        cacheImage(image, bytes: data.length, key: cacheKey, in: thumbnailCache)
         return image
     }
     
@@ -205,7 +200,9 @@ class ImageCache {
             return Data(referencing: cached)
         }
         guard let loaded = loader() else { return nil }
-        sharedDataCache.setObject(loaded as NSData, forKey: key, cost: loaded.count)
+        if loaded.count <= sharedDataCache.totalCostLimit / 2 {
+            sharedDataCache.setObject(loaded as NSData, forKey: key, cost: loaded.count)
+        }
         return loaded
     }
     

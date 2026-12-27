@@ -1,4 +1,5 @@
 import XCTest
+import CoreGraphics
 @testable import ClipShelf
 
 private final class InMemorySnippetStore: SnippetStore {
@@ -21,6 +22,25 @@ final class SnippetTests: XCTestCase {
         store.snippets = preload
         let mgr = SnippetManager(store: store)
         return (mgr, store)
+    }
+
+    func testForwardingKeyEventsDoesNotRetainThem() throws {
+        let (manager, _) = makeManager()
+        let monitor = SnippetExpansionMonitor(snippetManager: manager)
+        let event = try XCTUnwrap(CGEvent(keyboardEventSource: nil, virtualKey: 8, keyDown: true))
+        let initial = CFGetRetainCount(event)
+        XCTAssertTrue(monitor.handleEvent(event).takeUnretainedValue() === event)
+        manager.snippets = [Snippet(title: "Example", content: "abc", shortcut: "never-matches")]
+        for flags: CGEventFlags in [[], .maskCommand, .maskControl] {
+            event.flags = flags
+            for _ in 0..<250 {
+                XCTAssertTrue(monitor.handleEvent(event).takeUnretainedValue() === event)
+            }
+        }
+        event.setIntegerValueField(.eventSourceUserData, value: 0x4353)
+        XCTAssertTrue(monitor.handleEvent(event).takeUnretainedValue() === event)
+        let final = CFGetRetainCount(event)
+        XCTAssertEqual(final, initial)
     }
 
     func testAddSnippet() {

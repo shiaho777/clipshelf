@@ -8,10 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Fixed
+- Forwarded keystrokes, cancelled saves and completed saves no longer retain events or clipboard snapshots during long sessions.
 - Main panel, Quick Paste, queue and Shortcuts now use the same destination for formatting and sending a paste. Explicit plain text and copy-only actions bypass adapters. Adding to the queue no longer pastes the previous clipboard contents.
 - Fuzzy and metadata searches cover stored history, including older OCR text and matches beyond the first 256 characters. Older results can be edited, pinned and deleted.
 
 ### Changed
+- The history panel is created on demand. Closing it releases the view and its image caches. Thumbnail generation no longer caches original images, and SQLite tracks changes without keeping a second copy of historical text and attachments.
 - Search ranks results across memory and SQLite on a background task, cancels superseded queries and loads full records in batches.
 - Separated paste coordination, panel search, drag providers, embedding caching and SQLite search, schema and row decoding from the main views and stores.
 

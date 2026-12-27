@@ -8,7 +8,7 @@ final class SemanticSearchService {
 
     private let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "ClipShelf",
                                 category: "SemanticSearch")
-    private let queue = DispatchQueue(label: "SemanticSearch.embedding", qos: .utility)
+    private static let queue = DispatchQueue(label: "SemanticSearch.embedding", qos: .utility)
 
     private let sentenceModel: NLEmbedding?
     private let wordModel: NLEmbedding?
@@ -31,6 +31,8 @@ final class SemanticSearchService {
     }
 
     private init() {
+        queryEmbeddingCache.countLimit = 32
+        queryEmbeddingCache.totalCostLimit = 128 * 1024
         sentenceModel = NLEmbedding.sentenceEmbedding(for: .english)
         wordModel = NLEmbedding.wordEmbedding(for: .english)
         if let s = sentenceModel {
@@ -56,29 +58,23 @@ final class SemanticSearchService {
         return nil
     }
 
-    func scheduleEmbeddingBatch(for items: [ClipboardItem],
-                                store: SQLiteHistoryStore,
-                                cachedIDs: Set<UUID>,
-                                onNewEmbeddings: (([UUID: [Float32]]) -> Void)? = nil) {
-        guard isAvailable else { return }
-        let candidates = items.filter {
-            !cachedIDs.contains($0.id) &&
-            $0.type != .image &&
-            !$0.content.isEmpty &&
-            !$0.isSensitive
-        }
+    static func scheduleEmbeddingBatch(
+        _ candidates: [(id: UUID, content: String)],
+        store: SQLiteHistoryStore,
+        onNewEmbeddings: @escaping ([UUID: [Float32]]) -> Void
+    ) {
         guard !candidates.isEmpty else { return }
-
-        queue.async { [weak self] in
-            guard let self else { return }
+        queue.async {
+            let service = SemanticSearchService.shared
+            guard service.isAvailable else { return }
             var fresh: [UUID: [Float32]] = [:]
             for item in candidates {
-                guard let vector = self.computeEmbedding(for: item.content) else { continue }
+                guard let vector = autoreleasepool(invoking: { service.computeEmbedding(for: item.content) }) else { continue }
                 store.saveEmbedding(vector, for: item.id)
                 fresh[item.id] = vector
             }
-            if let callback = onNewEmbeddings, !fresh.isEmpty {
-                DispatchQueue.main.async { callback(fresh) }
+            if !fresh.isEmpty {
+                DispatchQueue.main.async { [fresh] in onNewEmbeddings(fresh) }
             }
         }
     }
@@ -109,6 +105,7 @@ final class SemanticSearchService {
     }
 
     private func cachedQueryEmbedding(for query: String) -> [Float32]? {
+        guard query.utf8.count <= 1024 else { return computeEmbedding(for: query) }
         let key = query as NSString
         if let boxed = queryEmbeddingCache.object(forKey: key) {
             return boxed.vector
@@ -118,13 +115,13 @@ final class SemanticSearchService {
         return vector
     }
 
-    func float32ArrayToData(_ vector: [Float32]) -> Data {
+    static func float32ArrayToData(_ vector: [Float32]) -> Data {
         vector.withUnsafeBufferPointer { buffer in
             Data(buffer: buffer)
         }
     }
 
-    func dataToFloat32Array(_ data: Data) -> [Float32] {
+    static func dataToFloat32Array(_ data: Data) -> [Float32] {
         data.withUnsafeBytes { buffer in
             Array(buffer.bindMemory(to: Float32.self))
         }

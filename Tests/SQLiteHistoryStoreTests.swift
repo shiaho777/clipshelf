@@ -168,6 +168,35 @@ final class SQLiteHistoryStoreTests: XCTestCase {
         XCTAssertTrue(loaded.contains { $0.content == "new-99" })
     }
 
+    func testSavingStaleSnapshotKeepsUsageAndDetectsRichTextChanges() throws {
+        var item = ClipboardItem(content: "note", rtfData: Data(repeating: 1, count: 1024), type: .richText)
+        XCTAssertTrue(try store.saveItems([item]))
+        let latest = item.timestamp
+        XCTAssertTrue(try store.updateUseCount(id: item.id, useCount: 7))
+        item.timestamp = latest.addingTimeInterval(-30)
+        XCTAssertFalse(try store.saveItems([item]))
+        item.rtfData?[1023] = 2
+        XCTAssertTrue(try store.saveItems([item]))
+        XCTAssertFalse(try store.saveItems([item]))
+        let saved = try XCTUnwrap(store.loadItem(id: item.id))
+        XCTAssertEqual(saved.timestamp, latest)
+        XCTAssertEqual(saved.useCount, 7)
+        XCTAssertEqual(saved.rtfData, item.rtfData)
+    }
+
+    func testUseCountOnUnloadedRecordAndLargeBatchRead() throws {
+        let rows = (0..<600).map { ClipboardItem(content: "row-\($0)") }
+        try store.saveItems(rows)
+        let reopened = SQLiteHistoryStore(storageDirectory: tempDir)
+        let id = rows.last!.id
+        XCTAssertTrue(try reopened.updateUseCount(id: id, useCount: 8))
+        XCTAssertFalse(try reopened.updateUseCount(id: id, useCount: 8))
+        XCTAssertFalse(try reopened.updateUseCount(id: UUID(), useCount: 1))
+        let loaded = try reopened.loadItems(ids: rows.map(\.id))
+        XCTAssertEqual(loaded.count, rows.count)
+        XCTAssertEqual(loaded[id]?.useCount, 8)
+    }
+
     func testBatchUpdateUseCounts() throws {
         let item1 = ClipboardItem(content: "a", type: .text)
         let item2 = ClipboardItem(content: "b", type: .text)

@@ -14,7 +14,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private let statusItemController = StatusItemController.shared
     private var cancellables = Set<AnyCancellable>()
-    var panel: FloatingPanel!
+    private var panel: FloatingPanel?
     var clipboardManager: ClipboardManager!
     let hotKeyManager = HotKeyManager.shared
     var pasteQueue: PasteQueue!
@@ -61,65 +61,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         statusItemController.onOpenSettings = { [weak self] in self?.openSettings() }
         statusItemController.onQuit = { NSApplication.shared.terminate(nil) }
 
-        let savedSize = loadPanelSize()
-        panel = FloatingPanel(
-            contentRect: NSRect(origin: .zero, size: savedSize),
-            styleMask: [.titled, .closable, .resizable, .fullSizeContentView, .nonactivatingPanel],
-            backing: .buffered,
-            defer: false
-        )
-        panel.isReleasedWhenClosed = false
-        panel.standardWindowButton(.closeButton)?.isEnabled = true
-        panel.standardWindowButton(.miniaturizeButton)?.isEnabled = false
-        panel.standardWindowButton(.zoomButton)?.isEnabled = false
-        panel.titlebarAppearsTransparent = true
-        panel.titleVisibility = .hidden
-        panel.delegate = self
-        panel.isMovableByWindowBackground = false
-        panel.level = .floating
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        panel.isFloatingPanel = true
-        panel.appearance = NSAppearance(named: .darkAqua)
-        panel.minSize = minPanelSize
-        panel.maxSize = maxPanelSize
-        let controller = NSHostingController(
-            rootView: MenuBarView(
-                clipboardManager: clipboardManager,
-                snippetManager: snippetManager,
-                onPaste: { [weak self] item, plain in
-                    self?.pasteFromPanel(item, asPlainText: plain) ?? false
-                },
-                onQueuePrepared: { [weak self] in
-                    guard let self else { return }
-                    let target = self.panelTarget
-                    self.hidePanel()
-                    target?.activate(options: .activateIgnoringOtherApps)
-                },
-                onOpenSettings: { [weak self] in self?.openSettings() },
-                onOpenRulesTest: { [weak self] in self?.openSettings(tab: 1) }
-            )
-            .environmentObject(FrontmostAppInfo.shared)
-        )
-        if let contentView = panel.contentView {
-            let vibrantView = NSVisualEffectView(frame: contentView.bounds)
-            vibrantView.material = .hudWindow
-            vibrantView.blendingMode = .behindWindow
-            vibrantView.state = .active
-            vibrantView.autoresizingMask = [.width, .height]
-            let hostingView = controller.view
-            hostingView.translatesAutoresizingMaskIntoConstraints = false
-            hostingView.layer?.backgroundColor = .clear
-            contentView.addSubview(vibrantView)
-            contentView.addSubview(hostingView)
-            NSLayoutConstraint.activate([
-                hostingView.topAnchor.constraint(equalTo: contentView.topAnchor),
-                hostingView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
-                hostingView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
-                hostingView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor)
-            ])
-        } else {
-            panel.contentViewController = controller
-        }
+        NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.releaseHiddenPanel() }
+            .store(in: &cancellables)
 
         hotKeyManager.onMainHotKey = { [weak self] in
             self?.togglePanel()
@@ -186,6 +131,70 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
     
+    private func makePanel() -> FloatingPanel {
+        let savedSize = loadPanelSize()
+        let panel = FloatingPanel(
+            contentRect: NSRect(origin: .zero, size: savedSize),
+            styleMask: [.titled, .closable, .resizable, .fullSizeContentView, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        panel.isReleasedWhenClosed = false
+        panel.standardWindowButton(.closeButton)?.isEnabled = true
+        panel.standardWindowButton(.miniaturizeButton)?.isEnabled = false
+        panel.standardWindowButton(.zoomButton)?.isEnabled = false
+        panel.titlebarAppearsTransparent = true
+        panel.titleVisibility = .hidden
+        panel.delegate = self
+        panel.isMovableByWindowBackground = false
+        panel.level = .floating
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        panel.isFloatingPanel = true
+        panel.appearance = NSAppearance(named: .darkAqua)
+        panel.minSize = minPanelSize
+        panel.maxSize = maxPanelSize
+        let controller = NSHostingController(
+            rootView: MenuBarView(
+                clipboardManager: clipboardManager,
+                snippetManager: snippetManager,
+                onPaste: { [weak self] item, plain in
+                    self?.pasteFromPanel(item, asPlainText: plain) ?? false
+                },
+                onQueuePrepared: { [weak self] in
+                    guard let self else { return }
+                    let target = self.panelTarget
+                    self.hidePanel()
+                    target?.activate(options: .activateIgnoringOtherApps)
+                },
+                onOpenSettings: { [weak self] in self?.openSettings() },
+                onOpenRulesTest: { [weak self] in self?.openSettings(tab: 1) }
+            )
+            .environmentObject(FrontmostAppInfo.shared)
+        )
+        if let contentView = panel.contentView {
+            let vibrantView = NSVisualEffectView(frame: contentView.bounds)
+            vibrantView.material = .hudWindow
+            vibrantView.blendingMode = .behindWindow
+            vibrantView.state = .active
+            vibrantView.autoresizingMask = [.width, .height]
+            let hostingView = controller.view
+            hostingView.translatesAutoresizingMaskIntoConstraints = false
+            hostingView.layer?.backgroundColor = .clear
+            contentView.addSubview(vibrantView)
+            contentView.addSubview(hostingView)
+            NSLayoutConstraint.activate([
+                hostingView.topAnchor.constraint(equalTo: contentView.topAnchor),
+                hostingView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+                hostingView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+                hostingView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor)
+            ])
+        } else {
+            panel.contentViewController = controller
+        }
+
+        return panel
+    }
+
     func openSettings(tab: Int = 0) {
         if tab > 0 {
             UserDefaults.standard.set(tab, forKey: "_settingsRequestedTab")
@@ -233,11 +242,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     
     @objc func togglePanel() {
         if NSApp.currentEvent?.type == .rightMouseUp {
-            if panel.isVisible { hidePanel() }
+            if panel?.isVisible == true { hidePanel() }
             statusItemController.popUpMenu()
             return
         }
-        if panel.isVisible {
+        if panel?.isVisible == true {
             hidePanel()
         } else {
             showPanel()
@@ -256,12 +265,12 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             return front
         }
         if QuickPastePanel.shared.isVisible { return QuickPastePanel.shared.targetApp }
-        return panel.isVisible ? panelTarget : nil
+        return panel?.isVisible == true ? panelTarget : nil
     }
 
     private func showPanel() {
         guard let button = statusItemController.statusItem?.button, !isPanelAnimating else { return }
-        guard !panel.isVisible else {
+        if let panel, panel.isVisible {
             panel.makeKeyAndOrderFront(nil)
             return
         }
@@ -276,6 +285,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             self.clipboardManager.cleanupOldItems()
         }
 
+        let panel = self.panel ?? makePanel()
+        self.panel = panel
         let buttonRect = button.window?.convertToScreen(button.convert(button.bounds, to: nil)) ?? .zero
         let panelSize = panel.frame.size
         let x = buttonRect.midX - panelSize.width / 2
@@ -301,8 +312,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             panel.animator().setFrame(originalFrame, display: true)
         }
 
+        if let clickMonitor { NSEvent.removeMonitor(clickMonitor) }
         clickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .leftMouseUp, .rightMouseUp]) { [weak self] event in
-            guard let self, self.panel.isVisible else { return }
+            guard let self, let panel = self.panel, panel.isVisible else { return }
             if event.type == .leftMouseUp || event.type == .rightMouseUp {
                 if ClipboardDragSession.isActive {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
@@ -314,14 +326,14 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 return
             }
             if ClipboardDragSession.isAlive || NSEvent.pressedMouseButtons != 0 { return }
-            if !NSMouseInRect(NSEvent.mouseLocation, self.panel.frame, false) {
+            if !NSMouseInRect(NSEvent.mouseLocation, panel.frame, false) {
                 self.hidePanel()
             }
         }
     }
 
     private func hidePanel() {
-        guard !isPanelAnimating else { return }
+        guard let panel, panel.isVisible, !isPanelAnimating else { return }
         isPanelAnimating = true
         savePanelSize(panel.frame.size)
         if let monitor = clickMonitor {
@@ -343,15 +355,26 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }, completionHandler: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                self.panel.orderOut(nil)
-                self.panel.setFrame(originalFrame, display: false)
-                self.panel.alphaValue = 1
+                panel.orderOut(nil)
+                self.clipboardManager.cancelThumbnailPrefetch()
                 self.panelTarget = nil
                 self.isPanelAnimating = false
+                self.releaseHiddenPanel()
+                if self.panel != nil {
+                    panel.setFrame(originalFrame, display: false)
+                    panel.alphaValue = 1
+                }
             }
         })
     }
     
+    private func releaseHiddenPanel() {
+        guard let panel, !panel.isVisible, !isPanelAnimating, !PopupPresentation.hasVisiblePopup else { return }
+        panel.contentView = nil
+        self.panel = nil
+        ImageCache.shared.clearAll()
+    }
+
     private func pasteFromPanel(_ item: ClipboardItem, asPlainText: Bool) -> Bool {
         clipboardManager.pasteCoordinator.paste(
             item, to: panelTarget, asPlainText: asPlainText, beforeSending: hidePanel
@@ -361,7 +384,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func pasteFromShortcut(_ item: ClipboardItem, asPlainText: Bool) -> Bool {
         clipboardManager.pasteCoordinator.paste(
             item, to: currentPasteTarget(), asPlainText: asPlainText, beforeSending: {
-                if panel.isVisible { hidePanel() }
+                if panel?.isVisible == true { hidePanel() }
                 QuickPastePanel.shared.hide(restoreFocus: false)
             }
         )
@@ -376,7 +399,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             QuickPastePanel.shared.hide()
         } else {
             let target = currentPasteTarget()
-            if panel.isVisible { hidePanel() }
+            if panel?.isVisible == true { hidePanel() }
             QuickPastePanel.shared.show(clipboardManager: clipboardManager, target: target)
         }
     }

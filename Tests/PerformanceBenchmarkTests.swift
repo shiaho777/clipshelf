@@ -333,6 +333,18 @@ final class PerformanceBenchmarkTests: XCTestCase {
 
         XCTAssertNotNil(thumb)
         XCTAssertNil(ImageCache.shared.cachedSharedImage(for: fileName))
+        XCTAssertNil(ImageCache.shared.data(for: fileName) { nil })
+    }
+
+    func testEncodedThumbnailAndLargeImageReadsDoNotRetainOriginal() {
+        let cache = ImageCache()
+        let png = makePNGData(width: 512, height: 512)
+        XCTAssertNotNil(cache.thumbnailData(for: "image", maxPixelSize: 80) { png })
+        XCTAssertNil(cache.data(for: "image") { nil })
+        XCTAssertNotNil(cache.cachedThumbnail(for: "image", maxPixelSize: 80))
+        let large = Data(repeating: 1, count: 2 * 1024 * 1024)
+        XCTAssertEqual(cache.data(for: "large") { large }, large)
+        XCTAssertNil(cache.data(for: "large") { nil })
     }
 
     func testImageThumbnailDiskCacheAvoidsReloadingOriginalImage() {

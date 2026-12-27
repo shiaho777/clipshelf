@@ -417,7 +417,15 @@ class ClipboardManager: ObservableObject {
         imageManager.imageFileURL(for: item)
     }
 
-    func prefetchThumbnails(for items: [ClipboardItem], limit: Int = 40) {
+    private var thumbnailPrefetch: Task<Void, Never>?
+
+    func cancelThumbnailPrefetch() {
+        thumbnailPrefetch?.cancel()
+        thumbnailPrefetch = nil
+    }
+
+    func prefetchThumbnails(for items: [ClipboardItem], limit: Int = 12) {
+        cancelThumbnailPrefetch()
         let pairs: [(fileName: String, url: URL)] = items.prefix(limit).compactMap { item in
             guard item.type == .image,
                   let fileName = item.imageFileName,
@@ -425,10 +433,13 @@ class ClipboardManager: ObservableObject {
             return (fileName, url)
         }
         guard !pairs.isEmpty else { return }
-        Task.detached(priority: .utility) {
+        thumbnailPrefetch = Task.detached(priority: .utility) {
             for (fileName, url) in pairs {
-                _ = ImageCache.shared.thumbnailData(for: fileName, maxPixelSize: 160) {
-                    try? Data(contentsOf: url, options: [.mappedIfSafe])
+                guard !Task.isCancelled else { return }
+                autoreleasepool {
+                    _ = ImageCache.shared.thumbnailData(for: fileName, maxPixelSize: 160) {
+                        try? Data(contentsOf: url, options: [.mappedIfSafe])
+                    }
                 }
             }
         }
@@ -459,6 +470,7 @@ class ClipboardManager: ObservableObject {
         }
         items = enforced
         rebuildItemIndexes()
+        embeddings.remove(Set(embeddings.vectors.keys.filter { itemByID[$0] == nil }))
         recomputePinnedCount()
     }
 

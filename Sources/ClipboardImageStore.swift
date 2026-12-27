@@ -23,14 +23,14 @@ final class FileClipboardImageStore: ClipboardImageStore, @unchecked Sendable {
     
     func imageData(for fileName: String) -> Data? {
         let fileURL = fileURL(for: fileName)
-        return ImageCache.shared.data(for: fileName) {
-            try? Data(contentsOf: fileURL, options: [.mappedIfSafe])
-        }
+        return try? Data(contentsOf: fileURL, options: [.mappedIfSafe])
     }
     
     func saveImageData(_ data: Data, fileName: String) throws {
-        try data.write(to: fileURL(for: fileName))
-        _ = ImageCache.shared.data(for: fileName) { data }
+        let url = fileURL(for: fileName)
+        let replacing = FileManager.default.fileExists(atPath: url.path)
+        try data.write(to: url)
+        if replacing { ImageCache.shared.removeShared(fileName: fileName) }
     }
     
     func deleteImageFile(named fileName: String) {

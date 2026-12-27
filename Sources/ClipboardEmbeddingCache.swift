@@ -25,9 +25,11 @@ final class ClipboardEmbeddingCache {
     }
 
     private func request(_ items: [ClipboardItem], store: SQLiteHistoryStore) {
-        SemanticSearchService.shared.scheduleEmbeddingBatch(
-            for: items, store: store, cachedIDs: Set(vectors.keys)
-        ) { [weak self] fresh in
+        let candidates = items.compactMap { item -> (id: UUID, content: String)? in
+            guard vectors[item.id] == nil, ClipboardEmbeddingPolicy.isEligible(item) else { return nil }
+            return (item.id, item.content)
+        }
+        SemanticSearchService.scheduleEmbeddingBatch(candidates, store: store) { [weak self] fresh in
             guard let self else { return }
             for (id, vector) in fresh {
                 if self.vectors.updateValue(vector, forKey: id) == nil { self.order.append(id) }

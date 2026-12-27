@@ -5,7 +5,7 @@ final class PersistenceScheduler<T> {
     private let debounce: TimeInterval
     private let persist: (T) -> Void
     private let lock = NSLock()
-    private var pendingWorkItem: DispatchWorkItem?
+    private var pending: (id: UUID, value: T, work: DispatchWorkItem)?
 
     init(
         queue: DispatchQueue = DispatchQueue(label: "PersistenceScheduler", qos: .utility),
@@ -18,49 +18,39 @@ final class PersistenceScheduler<T> {
     }
 
     func schedule(_ value: T) {
-        lock.lock()
-        pendingWorkItem?.cancel()
-        var workItem: DispatchWorkItem?
-        workItem = DispatchWorkItem { [weak self] in
-            guard let self, let item = workItem, !item.isCancelled else { return }
-            self.lock.withLock {
-                if self.pendingWorkItem === item {
-                    self.pendingWorkItem = nil
-                }
-            }
-            self.persist(value)
+        let id = UUID()
+        let work = DispatchWorkItem { [weak self] in
+            self?.persistPending(id)
         }
-        guard let item = workItem else {
-            lock.unlock()
-            return
+        lock.withLock {
+            pending?.work.cancel()
+            pending = (id, value, work)
         }
-        pendingWorkItem = item
-        lock.unlock()
-        queue.asyncAfter(deadline: .now() + debounce, execute: item)
+        queue.asyncAfter(deadline: .now() + debounce, execute: work)
+    }
+
+    private func persistPending(_ id: UUID) {
+        let value: T? = lock.withLock {
+            guard let current = pending, current.id == id else { return nil }
+            pending = nil
+            return current.value
+        }
+        if let value { persist(value) }
     }
 
     func flush(_ value: T) {
-        lock.withLock {
-            pendingWorkItem?.cancel()
-            pendingWorkItem = nil
-        }
-        let group = DispatchGroup()
-        group.enter()
-        queue.async { [persist] in
-            persist(value)
-            group.leave()
-        }
-        group.wait()
+        cancel()
+        queue.sync { persist(value) }
     }
 
     func cancel() {
         lock.withLock {
-            pendingWorkItem?.cancel()
-            pendingWorkItem = nil
+            pending?.work.cancel()
+            pending = nil
         }
     }
 
     var hasPending: Bool {
-        lock.withLock { pendingWorkItem != nil }
+        lock.withLock { pending != nil }
     }
 }
