@@ -18,11 +18,16 @@ struct SearchClipboardHistoryIntent: AppIntent {
     @MainActor
     func perform() async throws -> some IntentResult & ReturnsValue<[String]> {
         guard let delegate = NSApp.delegate as? AppDelegate else { return .result(value: []) }
-        var results = delegate.clipboardManager.search(query).filter { !$0.isSensitive }
-        if !typeFilter.isEmpty, let type = ClipboardItem.ItemType(rawValue: typeFilter) {
-            results = results.filter { $0.type == type }
+        let snapshot = delegate.clipboardManager.searchSnapshot()
+        let type = ClipboardItem.ItemType(rawValue: typeFilter)
+        let query = self.query
+        let limit = self.limit
+        let results = await ClipboardSearchService.inBackground {
+            ClipboardSearchService.search(query, limit: limit, where: {
+                !$0.isSensitive && (type == nil || $0.type == type)
+            }, snapshot: snapshot)
         }
-        return .result(value: Array(results.prefix(max(0, limit)).map(\.content)))
+        return .result(value: results.map(\.content))
     }
 }
 
@@ -95,7 +100,7 @@ struct PasteItemByIndexIntent: AppIntent {
         let idx = index - 1
         guard let item = delegate.clipboardManager.item(at: idx) else { return .result(value: "") }
         guard !item.isSensitive else { return .result(value: "") }
-        delegate.clipboardManager.copyToClipboard(item, autoPaste: true, asPlainText: asPlainText)
+        guard delegate.pasteFromShortcut(item, asPlainText: asPlainText) else { return .result(value: "") }
         return .result(value: item.content)
     }
 }

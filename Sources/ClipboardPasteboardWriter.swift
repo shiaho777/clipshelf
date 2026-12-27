@@ -20,7 +20,7 @@ enum ClipboardPasteboardWriter {
         var retainedProviders: [NSPasteboardItemDataProvider] = []
         var smartPasteDescription: String?
 
-        if autoPaste, smartPasteEnabled, item.type != .image,
+        if autoPaste, !asPlainText, smartPasteEnabled, item.type == .text || item.type == .richText,
            let bundleID = targetBundleID,
            let payload = PasteAdapterManager.shared.adaptedPayload(
             for: bundleID,
@@ -44,8 +44,9 @@ enum ClipboardPasteboardWriter {
 
         if asPlainText, item.type != .image {
             pasteboard.clearContents()
-            pasteboard.setString(item.content, forType: .string)
-            return WriteResult(smartPasteDescription: nil, retainedProviders: [], didWrite: true)
+            let text = item.type == .fileURL ? item.filePaths.joined(separator: "\n") : item.content
+            let wrote = pasteboard.setString(text, forType: .string)
+            return WriteResult(smartPasteDescription: nil, retainedProviders: [], didWrite: wrote)
         }
 
         switch item.type {
@@ -60,8 +61,7 @@ enum ClipboardPasteboardWriter {
                 }
                 retainedProviders.append(provider)
                 pasteboard.clearContents()
-                pasteboard.writeObjects([pasteboardItem])
-                let wrote = pasteboard.types?.contains(payload.type) == true
+                let wrote = pasteboard.writeObjects([pasteboardItem]) && pasteboard.types?.contains(payload.type) == true
                 guard wrote else {
                     return WriteResult(smartPasteDescription: nil, retainedProviders: [], didWrite: false)
                 }
@@ -73,20 +73,22 @@ enum ClipboardPasteboardWriter {
             } else {
                 return WriteResult(smartPasteDescription: nil, retainedProviders: [], didWrite: false)
             }
-        case .richText:
+        case .richText, .text:
             pasteboard.clearContents()
-            if let rtfData = item.rtfData { pasteboard.setData(rtfData, forType: .rtf) }
-            pasteboard.setString(item.content, forType: .string)
-        case .text:
-            pasteboard.clearContents()
-            pasteboard.setString(item.content, forType: .string)
+            var wrote = false
+            if item.type == .richText, let rtfData = item.rtfData {
+                wrote = pasteboard.setData(rtfData, forType: .rtf)
+            }
+            wrote = pasteboard.setString(item.content, forType: .string) || wrote
+            return WriteResult(smartPasteDescription: nil, retainedProviders: [], didWrite: wrote)
         case .fileURL:
             let fileURLs = item.filePaths.compactMap { URL(fileURLWithPath: $0) as NSURL }
             guard !fileURLs.isEmpty else {
                 return WriteResult(smartPasteDescription: nil, retainedProviders: [], didWrite: false)
             }
             pasteboard.clearContents()
-            pasteboard.writeObjects(fileURLs)
+            let wrote = pasteboard.writeObjects(fileURLs)
+            return WriteResult(smartPasteDescription: nil, retainedProviders: [], didWrite: wrote)
         }
 
         return WriteResult(

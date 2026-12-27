@@ -25,6 +25,7 @@ protocol ClipboardHistoryStore: Sendable {
     @discardableResult
     func deleteUnpinnedOlderThan(_ date: Date) throws -> Set<UUID>
     func allImageFileNames(excludingIDs: Set<UUID>) throws -> Set<String>
+    func visitSearchCandidates(excluding ids: Set<UUID>, _ visit: (ClipboardItem) -> Bool) throws
     func searchFTS(_ query: String, limit: Int) -> [UUID]
     func loadItems(ids: [UUID]) throws -> [UUID: ClipboardItem]
 }
@@ -98,6 +99,12 @@ extension ClipboardHistoryStore {
         Set(try loadItems(limit: nil).lazy
             .filter { !excludingIDs.contains($0.id) }
             .compactMap(\.imageFileName))
+    }
+
+    func visitSearchCandidates(excluding ids: Set<UUID>, _ visit: (ClipboardItem) -> Bool) throws {
+        for item in try loadItems() where !ids.contains(item.id) {
+            if Task.isCancelled || !visit(item) { break }
+        }
     }
 
     func searchFTS(_ query: String, limit: Int = 500) -> [UUID] { [] }

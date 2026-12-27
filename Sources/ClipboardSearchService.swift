@@ -1,32 +1,40 @@
 import Foundation
+import os
 
-struct ClipboardSearchService {
-    static let fuzzyScanCap = 2_500
-    static let defaultFTSLimit = 500
+enum ClipboardSearchService {
+    private static let logger = Logger(subsystem: "ClipShelf", category: "Search")
 
-    struct Context {
+    struct Snapshot: Sendable {
         let items: [ClipboardItem]
         let itemByID: [UUID: ClipboardItem]
         let embeddingCache: [UUID: [Float32]]
-        let resolveMissingBatch: ([UUID]) -> [UUID: ClipboardItem]
-        let searchFTS: (String, Int) -> [UUID]
+        let deletedIDs: Set<UUID>
+        let store: ClipboardHistoryStore
+
+        func resolve(_ ids: [UUID], limit: Int?, matching predicate: (ClipboardItem) -> Bool) -> [ClipboardItem] {
+            var results: [ClipboardItem] = []
+            let batchSize = 256
+            for offset in stride(from: 0, to: ids.count, by: batchSize) {
+                if Task.isCancelled { break }
+                let batch = ids[offset..<min(offset + batchSize, ids.count)]
+                let missing = batch.filter { itemByID[$0] == nil && !deletedIDs.contains($0) }
+                let loaded = missing.isEmpty ? [:] : (try? store.loadItems(ids: missing)) ?? [:]
+                for id in batch {
+                    guard let item = itemByID[id] ?? loaded[id], predicate(item) else { continue }
+                    results.append(item)
+                    if results.count == limit { return results }
+                }
+            }
+            return results
+        }
     }
 
-    struct Snapshot: @unchecked Sendable {
-        let items: [ClipboardItem]
-        let itemByID: [UUID: ClipboardItem]
-        let embeddingCache: [UUID: [Float32]]
-        let resolveMissingBatch: @Sendable ([UUID]) -> [UUID: ClipboardItem]
-        let searchFTS: @Sendable (String, Int) -> [UUID]
-
-        var context: Context {
-            Context(
-                items: items,
-                itemByID: itemByID,
-                embeddingCache: embeddingCache,
-                resolveMissingBatch: resolveMissingBatch,
-                searchFTS: searchFTS
-            )
+    static func inBackground<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
+        let task = Task.detached(priority: .userInitiated, operation: work)
+        return await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
         }
     }
 
@@ -36,88 +44,83 @@ struct ClipboardSearchService {
         where predicate: ((ClipboardItem) -> Bool)? = nil,
         snapshot: Snapshot
     ) -> [ClipboardItem] {
-        search(query, limit: limit, where: predicate, context: snapshot.context)
-    }
+        guard !Task.isCancelled, limit.map({ $0 > 0 }) ?? true else { return [] }
+        let now = Date()
+        func eligible(_ item: ClipboardItem) -> Bool {
+            !snapshot.deletedIDs.contains(item.id)
+                && (item.expiresAt.map { $0 > now } ?? true)
+                && predicate?(item) != false
+        }
 
-    static func search(
-        _ query: String,
-        limit: Int? = nil,
-        where predicate: ((ClipboardItem) -> Bool)? = nil,
-        context: Context
-    ) -> [ClipboardItem] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else {
-            return limitedItems(from: context.items, limit: limit, where: predicate)
+        if trimmed.isEmpty && predicate == nil {
+            return Array(snapshot.items.lazy.filter(eligible).prefix(limit ?? Int.max))
         }
-
         let parsed = FuzzySearch.parseQuery(trimmed)
-        var ftsItems: [ClipboardItem] = []
-        if !parsed.hasMetadataFilters {
-            let requestedLimit = limit ?? Self.defaultFTSLimit
-            let ftsLimit: Int
-            if predicate == nil {
-                ftsLimit = requestedLimit
-            } else {
-                ftsLimit = max(500, min(2_000, requestedLimit * 8))
-            }
-            let ftsIDs = context.searchFTS(trimmed, ftsLimit)
-            if !ftsIDs.isEmpty {
-                let missingIDs = ftsIDs.filter { context.itemByID[$0] == nil }
-                let resolved = missingIDs.isEmpty ? [:] : context.resolveMissingBatch(missingIDs)
-                ftsItems.reserveCapacity(min(ftsIDs.count, ftsLimit))
-                for id in ftsIDs {
-                    let item = context.itemByID[id] ?? resolved[id]
-                    guard let item, predicate?(item) ?? true else { continue }
-                    ftsItems.append(item)
+        func currentFullTextHit(_ id: UUID) -> Bool {
+            guard let item = snapshot.itemByID[id] else { return true }
+            let fields = [item.content, item.ocrText, item.sourceAppName].compactMap { $0?.lowercased() }
+            return parsed.textTokens.allSatisfy { token in fields.contains { $0.contains(token) } }
+        }
+        var fullTextIDs: [UUID] = []
+        if !trimmed.isEmpty && !parsed.hasMetadataFilters {
+            let requestLimit = predicate == nil ? limit ?? Int.max : Int.max
+            fullTextIDs = snapshot.store.searchFTS(trimmed, limit: requestLimit)
+            if fullTextIDs.count == requestLimit {
+                if fullTextIDs.allSatisfy(currentFullTextHit) {
+                    let page = snapshot.resolve(fullTextIDs, limit: limit, matching: eligible)
+                    if page.count == requestLimit { return page }
                 }
+                fullTextIDs = snapshot.store.searchFTS(trimmed, limit: Int.max)
             }
+            fullTextIDs = fullTextIDs.filter(currentFullTextHit)
         }
 
-        if !parsed.hasMetadataFilters && ftsItems.count < 3 && !context.embeddingCache.isEmpty
-            && SemanticSearchService.isLikelyEnglishQuery(trimmed) {
+        let exactIDs = Set(fullTextIDs)
+        var accepted = Set<UUID>()
+        var ranking = FuzzySearch.Ranking<UUID>(parsed: parsed, limit: limit)
+        func consider(_ candidate: ClipboardItem) -> Bool {
+            if Task.isCancelled { return false }
+            let item = snapshot.itemByID[candidate.id] ?? candidate
+            guard eligible(item) else { return true }
+            if exactIDs.contains(item.id) {
+                accepted.insert(item.id)
+            } else {
+                ranking.consider(item, value: item.id)
+            }
+            return !ranking.isComplete
+        }
+
+        var excluded = snapshot.deletedIDs
+        for item in snapshot.items {
+            excluded.insert(item.id)
+            if !consider(item) { break }
+        }
+        if !ranking.isComplete && !Task.isCancelled {
+            do {
+                try snapshot.store.visitSearchCandidates(excluding: excluded, consider)
+            } catch {
+                logger.error("History scan failed: \(error.localizedDescription)")
+            }
+        }
+        guard !Task.isCancelled else { return [] }
+        let ordered = fullTextIDs.filter(accepted.contains) + ranking.results
+        let selected = Array(ordered.prefix(limit ?? ordered.count))
+        var results = snapshot.resolve(selected, limit: limit, matching: eligible)
+
+        if !trimmed.isEmpty, !parsed.hasMetadataFilters, results.count < 3, results.count != limit,
+           !snapshot.embeddingCache.isEmpty, SemanticSearchService.isLikelyEnglishQuery(trimmed) {
             let semantic = SemanticSearchService.shared.semanticSearch(
                 query: trimmed,
-                embeddings: context.embeddingCache,
-                itemByID: context.itemByID
+                embeddings: snapshot.embeddingCache,
+                itemByID: snapshot.itemByID
             )
-            let ftsIDSet = Set(ftsItems.map(\.id))
-            let extra = semantic.filter { !ftsIDSet.contains($0.id) && (predicate?($0) ?? true) }
-            if !extra.isEmpty {
-                let result = ftsItems + extra
-                guard let limit else { return result }
-                return Array(result.prefix(limit))
+            let matched = Set(results.map(\.id))
+            for item in semantic where !matched.contains(item.id) && eligible(item) {
+                results.append(item)
+                if results.count == limit { break }
             }
         }
-
-        if !ftsItems.isEmpty {
-            guard let limit else { return ftsItems }
-            return Array(ftsItems.prefix(limit))
-        }
-
-        let fuzzySource: [ClipboardItem]
-        if context.items.count > Self.fuzzyScanCap {
-            fuzzySource = Array(context.items.prefix(Self.fuzzyScanCap))
-        } else {
-            fuzzySource = context.items
-        }
-        return FuzzySearch.search(trimmed, in: fuzzySource, limit: limit, where: predicate)
-    }
-
-    static func limitedItems(
-        from source: [ClipboardItem],
-        limit: Int?,
-        where predicate: ((ClipboardItem) -> Bool)?
-    ) -> [ClipboardItem] {
-        guard let limit else {
-            guard let predicate else { return source }
-            return source.filter(predicate)
-        }
-        var result: [ClipboardItem] = []
-        result.reserveCapacity(limit)
-        for item in source where predicate?(item) ?? true {
-            result.append(item)
-            if result.count == limit { break }
-        }
-        return result
+        return results
     }
 }

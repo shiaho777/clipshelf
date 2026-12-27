@@ -19,6 +19,65 @@ final class ClipboardCaptureDispatcher {
         self.addFileURL = addFileURL
     }
 
+    convenience init(manager: ClipboardManager) {
+        self.init(
+            addText: { [weak manager] content, sourceBundleID, sourceAppName, isSensitive, expiresAt, autoPin in
+                guard let manager else {
+                    return ClipboardItem(content: content, type: .text)
+                }
+                return manager.addTextItem(
+                    content: content,
+                    sourceBundleID: sourceBundleID,
+                    sourceAppName: sourceAppName,
+                    isSensitive: isSensitive,
+                    expiresAt: expiresAt,
+                    autoPin: autoPin
+                )
+            },
+            addRichText: { [weak manager] content, rtfData, sourceBundleID, sourceAppName, isSensitive, expiresAt, autoPin in
+                guard let manager else {
+                    return ClipboardItem(content: content, rtfData: rtfData, type: .richText)
+                }
+                return manager.addRichTextItem(
+                    content: content,
+                    rtfData: rtfData,
+                    sourceBundleID: sourceBundleID,
+                    sourceAppName: sourceAppName,
+                    isSensitive: isSensitive,
+                    expiresAt: expiresAt,
+                    autoPin: autoPin
+                )
+            },
+            addImage: { [weak manager] imageData, sourceBundleID, sourceAppName, fileExtension, isSensitive, expiresAt, autoPin, isScreenshot, completion in
+                manager?.prepareAndAddImageItem(
+                    imageData: imageData,
+                    sourceBundleID: sourceBundleID,
+                    sourceAppName: sourceAppName,
+                    fileExtension: fileExtension,
+                    isScreenshot: isScreenshot,
+                    isSensitive: isSensitive,
+                    expiresAt: expiresAt,
+                    autoPin: autoPin,
+                    completion: completion
+                )
+            },
+            addFileURL: { [weak manager] paths, sourceBundleID, sourceAppName, isSensitive, expiresAt, autoPin, isScreenshot in
+                guard let manager else {
+                    return ClipboardItem(content: "", type: .fileURL)
+                }
+                return manager.addFileURLItem(
+                    paths: paths,
+                    sourceBundleID: sourceBundleID,
+                    sourceAppName: sourceAppName,
+                    isSensitive: isSensitive,
+                    expiresAt: expiresAt,
+                    autoPin: autoPin,
+                    isScreenshot: isScreenshot
+                )
+            }
+        )
+    }
+
     func dispatch(
         _ content: CapturedContent,
         isSensitive: Bool = false,

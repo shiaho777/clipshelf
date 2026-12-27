@@ -357,7 +357,7 @@ struct CodeHighlightNSView: NSViewRepresentable {
 struct EditSheet: View {
     let item: ClipboardItem
     @ObservedObject var clipboardManager: ClipboardManager
-    var onSaveAndPaste: (() -> Void)? = nil
+    let onSaveAndPaste: (ClipboardItem) -> Bool
     @Environment(\.popupWindowDismiss) private var dismissPopup
     @ObservedObject var lang = LanguageManager.shared
     @State private var editedContent: String = ""
@@ -378,12 +378,8 @@ struct EditSheet: View {
                     .keyboardShortcut(.cancelAction)
                 Spacer()
                 Button(lang.l("edit.saveAndPaste")) {
-                    clipboardManager.updateItemContent(item, newContent: editedContent)
-                    clipboardManager.copyToClipboard(
-                        clipboardManager.item(byID: item.id) ?? item,
-                        autoPaste: true
-                    )
-                    dismissPopup()
+                    guard let edited = clipboardManager.updateItemContent(item, newContent: editedContent) else { return }
+                    if onSaveAndPaste(edited) { dismissPopup() }
                 }
                 .keyboardShortcut(.defaultAction)
                 .disabled(editedContent.isEmpty)

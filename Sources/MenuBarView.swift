@@ -1,66 +1,10 @@
 import SwiftUI
 import AppKit
 
-enum FilterType: Equatable, Hashable {
-    case all, text, image
-    case app(bundleID: String, name: String)
-
-    static var staticCases: [FilterType] { [.all, .text, .image] }
-
-    var key: String {
-        switch self {
-        case .all: return "filter.all"
-        case .text: return "filter.text"
-        case .image: return "filter.image"
-        case .app(_, let name): return name
-        }
-    }
-
-    var isAppFilter: Bool {
-        if case .app = self { return true }
-        return false
-    }
-
-    func matches(_ item: ClipboardItem) -> Bool {
-        switch self {
-        case .all: return true
-        case .text: return item.type == .text || item.type == .richText || item.type == .fileURL
-        case .image: return item.type == .image
-        case .app(let bundleID, _): return item.sourceBundleID == bundleID
-        }
-    }
-}
-
 private struct DiffPair: Identifiable {
     let id = UUID()
     let itemA: ClipboardItem
     let itemB: ClipboardItem
-}
-
-struct ClipboardListPage {
-    let items: [ClipboardItem]
-    let hasMore: Bool
-}
-
-enum ClipboardListPaginator {
-    static func page(
-        from items: [ClipboardItem],
-        visibleCount: Int,
-        where predicate: (ClipboardItem) -> Bool
-    ) -> ClipboardListPage {
-        guard visibleCount > 0 else {
-            return ClipboardListPage(items: [], hasMore: items.contains(where: predicate))
-        }
-        var page: [ClipboardItem] = []
-        page.reserveCapacity(visibleCount)
-        for item in items where predicate(item) {
-            if page.count == visibleCount {
-                return ClipboardListPage(items: page, hasMore: true)
-            }
-            page.append(item)
-        }
-        return ClipboardListPage(items: page, hasMore: false)
-    }
 }
 
 struct MenuBarView: View {
@@ -83,135 +27,50 @@ struct MenuBarView: View {
     @State private var showSnippets = false
     @State private var editingItem: ClipboardItem?
     @State private var scrollProxy: ScrollViewProxy?
-    @State private var filteredItems: [ClipboardItem] = []
+    @StateObject private var search = ClipboardPanelSearch()
+    private var filteredItems: [ClipboardItem] { search.page.items }
     @State private var isMultiSelectMode = false
     @State private var selectedItemIDs: Set<UUID> = []
     @State private var selectionOrder: [UUID] = []
     @State private var showAppFilters = false
     @State private var filterByCurrentApp = false
-    @State private var highlightMap: [UUID: Set<Int>] = [:]
-    @State private var searchDebounceTask: DispatchWorkItem?
-    @State private var itemsUpdateDebounceTask: DispatchWorkItem?
-    @State private var searchGeneration: UInt = 0
-    @State private var lastSeenItemCount: Int = 0
-    @State private var lastSeenFirstItemID: UUID?
+    @State private var historyRefresh: DispatchWorkItem?
     @State private var showOnboarding = !UserDefaults.standard.bool(forKey: "hasCompletedOnboarding")
     @State private var diffPair: DiffPair?
     @State private var unlockedItemIDs: Set<UUID> = []
     @State private var cachedAppFilters: [FilterType] = []
-    @State private var totalMatchCount: Int = 0
-    @State private var hasMoreFilteredItems = false
-    @State private var visibleCount: Int = Self.renderPageSize
     @FocusState private var isSearchFocused: Bool
     @Namespace private var filterAnimation
+    var onPaste: (ClipboardItem, Bool) -> Bool = { _, _ in false }
+    var onQueuePrepared: () -> Void = {}
     var onOpenSettings: () -> Void = {}
     var onOpenRulesTest: () -> Void = {}
     @ObservedObject private var pasteQueue = PasteQueue.shared
     @EnvironmentObject private var frontmostApp: FrontmostAppInfo
 
-    private func buildAppFilters(from items: [ClipboardItem]) -> [FilterType] {
-        var seen = Set<String>()
-        var filters: [FilterType] = []
-        for item in items {
-            guard let bid = item.sourceBundleID, let name = item.sourceAppName, !seen.contains(bid) else { continue }
-            seen.insert(bid)
-            filters.append(.app(bundleID: bid, name: name))
-            if filters.count >= 5 { break }
-        }
-        return filters
-    }
-
-    private static let renderPageSize = 200
-
-    private struct FilteredPageResult {
-        let items: [ClipboardItem]
-        let hasMore: Bool
-        let totalCount: Int
-        let highlights: [UUID: Set<Int>]
-    }
-
-    private static func computeFilteredPage(
-        snapshot: ClipboardSearchService.Snapshot,
-        query: String,
-        filter: FilterType,
-        visibleCount: Int
-    ) -> FilteredPageResult {
-        if query.isEmpty {
-            if filter == .all {
-                let items = snapshot.items
-                let page = Array(items.prefix(visibleCount))
-                return FilteredPageResult(
-                    items: page,
-                    hasMore: items.count > page.count,
-                    totalCount: items.count,
-                    highlights: [:]
-                )
+    private func updateFilteredItems(reset: Bool = false, loadMore: Bool = false, debounce: Bool = false) {
+        search.update(
+            snapshot: clipboardManager.searchSnapshot(), text: searchText, filter: filterType,
+            reset: reset, loadMore: loadMore, debounce: debounce
+        ) { page in
+            clipboardManager.prefetchThumbnails(for: page.items)
+            if let hovered = RowHoverTracker.shared.itemID, !page.items.contains(where: { $0.id == hovered }) {
+                RowHoverTracker.shared.set(nil)
             }
-            let result = ClipboardListPaginator.page(from: snapshot.items, visibleCount: visibleCount) { item in
-                filter.matches(item)
+            if page.items.isEmpty {
+                focusedIndex = nil
+            } else if !searchText.isEmpty && (reset || focusedIndex == nil) {
+                focusedIndex = 0
+            } else if let index = focusedIndex, index >= page.items.count {
+                focusedIndex = page.items.count - 1
             }
-            return FilteredPageResult(
-                items: result.items,
-                hasMore: result.hasMore,
-                totalCount: result.hasMore ? result.items.count + 1 : result.items.count,
-                highlights: [:]
-            )
-        }
-
-        let searched = ClipboardSearchService.search(query, limit: visibleCount + 1, where: { item in
-            filter.matches(item)
-        }, snapshot: snapshot)
-        let hasMore = searched.count > visibleCount
-        let page = Array(searched.prefix(visibleCount))
-        var map: [UUID: Set<Int>] = [:]
-        for item in page {
-            let displayText = item.type == .image ? (item.ocrText ?? "") : item.displayText
-            if let indices = FuzzySearch.matchedIndices(query: query, in: displayText) {
-                map[item.id] = indices
-            }
-        }
-        return FilteredPageResult(
-            items: page,
-            hasMore: hasMore,
-            totalCount: hasMore ? page.count + 1 : page.count,
-            highlights: map
-        )
-    }
-
-    private func applyFilteredPage(_ result: FilteredPageResult) {
-        filteredItems = result.items
-        hasMoreFilteredItems = result.hasMore
-        totalMatchCount = result.totalCount
-        highlightMap = result.highlights
-        clipboardManager.prefetchThumbnails(for: Array(result.items.prefix(40)))
-    }
-
-    private func updateFilteredItems() {
-        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let filter = filterType
-        let count = visibleCount
-        searchGeneration &+= 1
-        let generation = searchGeneration
-        let snapshot = clipboardManager.searchSnapshot()
-        if query.isEmpty {
-            let result = Self.computeFilteredPage(snapshot: snapshot, query: query, filter: filter, visibleCount: count)
-            applyFilteredPage(result)
-            return
-        }
-        Task { @MainActor in
-            let result = await Task.detached(priority: .userInitiated) {
-                Self.computeFilteredPage(snapshot: snapshot, query: query, filter: filter, visibleCount: count)
-            }.value
-            guard generation == searchGeneration else { return }
-            applyFilteredPage(result)
         }
     }
 
     private func loadMoreItems() {
-        visibleCount += Self.renderPageSize
-        updateFilteredItems()
+        updateFilteredItems(loadMore: true)
     }
-    
+
     private func moveFocus(_ direction: Int) {
         let count = filteredItems.count
         guard count > 0 else { return }
@@ -237,9 +96,7 @@ struct MenuBarView: View {
 
     private func pasteItem(_ item: ClipboardItem, asPlainText: Bool = false) {
         withItemUnlocked(item) {
-            if !clipboardManager.copyToClipboard(item, autoPaste: true, asPlainText: asPlainText) {
-                UserNotifier.shared.show(LanguageManager.shared.l("paste.failed.copy"), kind: .warning)
-            }
+            _ = onPaste(item, asPlainText)
         }
     }
 
@@ -311,14 +168,13 @@ struct MenuBarView: View {
                 if item.type == .image { return item.ocrText ?? "[Image]" }
                 return item.content
             }.joined(separator: "\n")
-            let pb = NSPasteboard.general
-            pb.clearContents()
-            pb.setString(merged, forType: .string)
-            clipboardManager.acknowledgePasteboardWrite()
-            clipboardManager.addTextItem(content: merged)
+            let sensitive = selectedItems.contains(where: \.isSensitive)
+            let mergedItem = clipboardManager.addTextItem(
+                content: merged, isSensitive: sensitive, expiresAt: selectedItems.compactMap(\.expiresAt).min()
+            )
+            guard onPaste(mergedItem, false) else { return }
             isMultiSelectMode = false
             selectedItemIDs.removeAll()
-            clipboardManager.onItemSelected?()
         }
     }
 
@@ -329,7 +185,7 @@ struct MenuBarView: View {
             PasteQueue.shared.enqueue(selectedItems)
             isMultiSelectMode = false
             selectedItemIDs.removeAll()
-            clipboardManager.onItemSelected?()
+            onQueuePrepared()
         }
     }
 
@@ -350,7 +206,7 @@ struct MenuBarView: View {
         let isFocused = focusedIndex == index
         let isUnlocked = unlockedItemIDs.contains(item.id)
         let isSelected = selectedItemIDs.contains(item.id)
-        let highlights = highlightMap[item.id]
+        let highlights = search.page.highlights[item.id]
         let selectAction: (() -> Void)? = isMultiSelectMode ? {
             withAnimation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.7)) {
                 if selectedItemIDs.contains(item.id) {
@@ -409,7 +265,7 @@ struct MenuBarView: View {
             ForEach(Array(filteredItems.enumerated()), id: \.element.id) { index, item in
                 historyRow(index: index, item: item)
             }
-            if hasMoreFilteredItems {
+            if search.page.hasMore {
                 Button(action: loadMoreItems) {
                     Text(lang.l("list.loadMorePage"))
                         .font(.system(size: 11, weight: .medium))
@@ -649,7 +505,11 @@ struct MenuBarView: View {
 
             ScrollViewReader { proxy in
             ScrollView {
-        if filteredItems.isEmpty && showOnboarding {
+                if filteredItems.isEmpty && search.isSearching {
+                    ProgressView()
+                        .controlSize(.small)
+                        .padding(.vertical, 60)
+                } else if filteredItems.isEmpty && showOnboarding && searchText.isEmpty && filterType == .all {
                     OnboardingView {
                         withAnimation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.78)) {
                             showOnboarding = false
@@ -748,13 +608,13 @@ struct MenuBarView: View {
                             .font(.system(size: 11, weight: .medium, design: .rounded))
                             .foregroundStyle(.tertiary)
                             .monospacedDigit()
-                    } else if hasMoreFilteredItems {
-                        Text(lang.l("search.results.more", totalMatchCount))
+                    } else if search.page.hasMore {
+                        Text(lang.l("search.results.more", search.page.totalCount))
                             .font(.system(size: 11, weight: .medium, design: .rounded))
                             .foregroundStyle(.tertiary)
                             .monospacedDigit()
                     } else {
-                        Text(lang.l("search.results", totalMatchCount))
+                        Text(lang.l("search.results", search.page.totalCount))
                             .font(.system(size: 11, weight: .medium, design: .rounded))
                             .foregroundStyle(.tertiary)
                             .monospacedDigit()
@@ -824,80 +684,37 @@ struct MenuBarView: View {
             if !BiometricAuthService.shared.isSessionUnlocked {
                 unlockedItemIDs = []
             }
-            cachedAppFilters = buildAppFilters(from: clipboardManager.items)
-            updateFilteredItems()
+            cachedAppFilters = ClipboardPanelSearch.appFilters(from: clipboardManager.items)
+            updateFilteredItems(reset: true)
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
                 isSearchFocused = true
             }
         }
-        .onChange(of: showAppFilters) { _ in }
+        .onDisappear {
+            historyRefresh?.cancel()
+            search.cancel()
+        }
         .onChange(of: searchText) { _ in
-            searchDebounceTask?.cancel()
-            searchGeneration &+= 1
-            let generation = searchGeneration
-            visibleCount = Self.renderPageSize
-            let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-            if query.isEmpty {
-                updateFilteredItems()
-                focusedIndex = nil
-                return
-            }
-            let task = DispatchWorkItem {
-                guard generation == searchGeneration else { return }
-                updateFilteredItems()
-                focusedIndex = filteredItems.isEmpty ? nil : 0
-            }
-            searchDebounceTask = task
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: task)
+            focusedIndex = nil
+            updateFilteredItems(reset: true, debounce: true)
         }
         .onChange(of: filterType) { newFilter in
             focusedIndex = nil
-            visibleCount = Self.renderPageSize
-            if filterByCurrentApp {
-                if case .app(let bid, _) = newFilter, bid == frontmostApp.bundleID {
-                } else {
-                    filterByCurrentApp = false
-                }
+            if case .app(let bid, _) = newFilter {
+                if bid != frontmostApp.bundleID { filterByCurrentApp = false }
+            } else {
+                filterByCurrentApp = false
             }
-            updateFilteredItems()
+            updateFilteredItems(reset: true)
         }
         .onReceive(clipboardManager.$historyRevision) { _ in
-            itemsUpdateDebounceTask?.cancel()
+            historyRefresh?.cancel()
+            search.cancel()
             let task = DispatchWorkItem {
-                let items = clipboardManager.items
-                let needsFilterRebuild: Bool
-                if searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    var orderChanged = items.count != lastSeenItemCount
-                    if !orderChanged, items.first?.id != lastSeenFirstItemID {
-                        orderChanged = true
-                    }
-                    if !orderChanged {
-                        let bound = min(visibleCount + 1, items.count, filteredItems.count)
-                        for i in 0..<bound where filteredItems[i].id != items[i].id {
-                            orderChanged = true
-                            break
-                        }
-                    }
-                    needsFilterRebuild = orderChanged
-                } else {
-                    needsFilterRebuild = true
-                }
-                if needsFilterRebuild {
-                    cachedAppFilters = buildAppFilters(from: items)
-                    updateFilteredItems()
-                } else {
-                    filteredItems = items
-                }
-                lastSeenItemCount = items.count
-                lastSeenFirstItemID = items.first?.id
-                if let hovered = RowHoverTracker.shared.itemID, clipboardManager.item(byID: hovered) == nil {
-                    RowHoverTracker.shared.set(nil)
-                }
-                if let fi = focusedIndex, fi >= filteredItems.count {
-                    focusedIndex = filteredItems.isEmpty ? nil : filteredItems.count - 1
-                }
+                cachedAppFilters = ClipboardPanelSearch.appFilters(from: clipboardManager.items)
+                updateFilteredItems()
             }
-            itemsUpdateDebounceTask = task
+            historyRefresh = task
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.05, execute: task)
         }
         .popupWindow(item: $previewItem, size: WindowLayout.previewSize) { item in
@@ -910,13 +727,13 @@ struct MenuBarView: View {
             }
         }
         .popupWindow(item: $editingItem, size: WindowLayout.editorSize) { item in
-            EditSheet(item: item, clipboardManager: clipboardManager) {
-                clipboardManager.onItemSelected?()
+            EditSheet(item: item, clipboardManager: clipboardManager) { edited in
+                onPaste(edited, false)
             }
         }
         .popupWindow(isPresented: $showSnippets) {
-            SnippetsView(snippetManager: snippetManager) { _ in
-                clipboardManager.onItemSelected?()
+            SnippetsView(snippetManager: snippetManager) { text in
+                _ = onPaste(ClipboardItem(content: text), true)
             }
         }
         .alert(lang.l("settings.clearAllConfirm"), isPresented: $showClearConfirm) {

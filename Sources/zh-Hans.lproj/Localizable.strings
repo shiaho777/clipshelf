@@ -204,7 +204,8 @@
 "quickpaste.hint" = "1–9 粘贴 · ↑↓ 选择 · 回车确认 · Esc 关闭";
 "hotkey.quickPaste" = "快速粘贴快捷键";
 
-"paste.failed.noTarget" = "没有可粘贴的目标应用。内容已在剪贴板，请手动按 ⌘V。";
+"paste.failed.noTarget" = "没有可粘贴的目标应用。请切换到目标应用后重试。";
+"paste.failed.changed" = "切换应用时剪贴板内容发生了变化，已取消本次粘贴。";
 "paste.failed.secureInput" = "当前是密码输入场景，自动粘贴被系统拦截。内容已复制，请手动按 ⌘V。";
 "paste.failed.activation" = "目标应用未能及时切到前台。内容已复制，请手动按 ⌘V。";
 "paste.failed.keystroke" = "无法模拟按键。请检查辅助功能权限后手动按 ⌘V。";

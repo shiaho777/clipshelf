@@ -5,7 +5,7 @@ import os
 import SQLite3
 #endif
 
-private let SQLITE_TRANSIENT_DESTRUCTOR = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+let SQLITE_TRANSIENT_DESTRUCTOR = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 
 final class SQLiteHistoryStore: ClipboardHistoryStore, @unchecked Sendable {
     private var db: OpaquePointer?
@@ -15,148 +15,8 @@ final class SQLiteHistoryStore: ClipboardHistoryStore, @unchecked Sendable {
     private var lastKnownOrder: [UUID] = []
     private var deletedIDs: Set<UUID> = []
     private var fingerprints: [UUID: Int] = [:]
-    private let dbURL: URL
+    let dbURL: URL
     private let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "ClipShelf", category: "SQLiteStore")
-
-    static let migrations: [(version: Int, sql: String)] = [
-        (1, """
-        CREATE TABLE IF NOT EXISTS clipboard_items (
-            id TEXT PRIMARY KEY,
-            content TEXT NOT NULL DEFAULT '',
-            rtf_data BLOB,
-            type TEXT NOT NULL,
-            timestamp REAL NOT NULL,
-            is_pinned INTEGER NOT NULL DEFAULT 0,
-            use_count INTEGER NOT NULL DEFAULT 0,
-            image_hash TEXT,
-            image_file_name TEXT,
-            ocr_text TEXT,
-            source_bundle_id TEXT,
-            source_app_name TEXT,
-            is_sensitive INTEGER NOT NULL DEFAULT 0,
-            expires_at REAL
-        )
-        """),
-        (2, """
-        CREATE VIRTUAL TABLE IF NOT EXISTS clipboard_fts
-        USING fts5(
-            content, ocr_text, source_app_name,
-            content='clipboard_items',
-            content_rowid='rowid'
-        );
-        CREATE TRIGGER IF NOT EXISTS clipboard_items_ai
-        AFTER INSERT ON clipboard_items BEGIN
-            INSERT INTO clipboard_fts(rowid, content, ocr_text, source_app_name)
-            VALUES (
-                new.rowid,
-                new.content,
-                coalesce(new.ocr_text, ''),
-                coalesce(new.source_app_name, '')
-            );
-        END;
-        CREATE TRIGGER IF NOT EXISTS clipboard_items_ad
-        AFTER DELETE ON clipboard_items BEGIN
-            INSERT INTO clipboard_fts(clipboard_fts, rowid, content, ocr_text, source_app_name)
-            VALUES (
-                'delete',
-                old.rowid,
-                old.content,
-                coalesce(old.ocr_text, ''),
-                coalesce(old.source_app_name, '')
-            );
-        END;
-        CREATE TRIGGER IF NOT EXISTS clipboard_items_au
-        AFTER UPDATE ON clipboard_items BEGIN
-            INSERT INTO clipboard_fts(clipboard_fts, rowid, content, ocr_text, source_app_name)
-            VALUES (
-                'delete',
-                old.rowid,
-                old.content,
-                coalesce(old.ocr_text, ''),
-                coalesce(old.source_app_name, '')
-            );
-            INSERT INTO clipboard_fts(rowid, content, ocr_text, source_app_name)
-            VALUES (
-                new.rowid,
-                new.content,
-                coalesce(new.ocr_text, ''),
-                coalesce(new.source_app_name, '')
-            );
-        END;
-        INSERT INTO clipboard_fts(rowid, content, ocr_text, source_app_name)
-            SELECT rowid, content, coalesce(ocr_text, ''), coalesce(source_app_name, '')
-            FROM clipboard_items;
-        """),
-        (3, """
-        ALTER TABLE clipboard_items ADD COLUMN content_enc BLOB;
-        ALTER TABLE clipboard_items ADD COLUMN rtf_enc BLOB;
-        ALTER TABLE clipboard_items ADD COLUMN is_enc INTEGER NOT NULL DEFAULT 0;
-        ALTER TABLE clipboard_items ADD COLUMN embedding BLOB;
-        """),
-        (4, """
-        DROP TABLE IF EXISTS clipboard_fts;
-        DROP TRIGGER IF EXISTS clipboard_items_ai;
-        DROP TRIGGER IF EXISTS clipboard_items_ad;
-        DROP TRIGGER IF EXISTS clipboard_items_au;
-        CREATE VIRTUAL TABLE clipboard_fts
-        USING fts5(
-            content, ocr_text, source_app_name,
-            content='clipboard_items',
-            content_rowid='rowid',
-            tokenize='trigram'
-        );
-        CREATE TRIGGER clipboard_items_ai
-        AFTER INSERT ON clipboard_items BEGIN
-            INSERT INTO clipboard_fts(rowid, content, ocr_text, source_app_name)
-            VALUES (new.rowid, new.content, coalesce(new.ocr_text,''), coalesce(new.source_app_name,''));
-        END;
-        CREATE TRIGGER clipboard_items_ad
-        AFTER DELETE ON clipboard_items BEGIN
-            INSERT INTO clipboard_fts(clipboard_fts, rowid, content, ocr_text, source_app_name)
-            VALUES ('delete', old.rowid, old.content, coalesce(old.ocr_text,''), coalesce(old.source_app_name,''));
-        END;
-        CREATE TRIGGER clipboard_items_au
-        AFTER UPDATE ON clipboard_items BEGIN
-            INSERT INTO clipboard_fts(clipboard_fts, rowid, content, ocr_text, source_app_name)
-            VALUES ('delete', old.rowid, old.content, coalesce(old.ocr_text,''), coalesce(old.source_app_name,''));
-            INSERT INTO clipboard_fts(rowid, content, ocr_text, source_app_name)
-            VALUES (new.rowid, new.content, coalesce(new.ocr_text,''), coalesce(new.source_app_name,''));
-        END;
-        INSERT INTO clipboard_fts(clipboard_fts) VALUES('rebuild');
-        """),
-        (5, """
-        CREATE INDEX IF NOT EXISTS idx_clipboard_items_order
-        ON clipboard_items(is_pinned DESC, timestamp DESC);
-        CREATE INDEX IF NOT EXISTS idx_clipboard_items_embedding_order
-        ON clipboard_items(is_pinned DESC, timestamp DESC)
-        WHERE embedding IS NOT NULL;
-        CREATE INDEX IF NOT EXISTS idx_clipboard_items_expires
-        ON clipboard_items(expires_at)
-        WHERE expires_at IS NOT NULL;
-        """),
-        (6, """
-        ALTER TABLE clipboard_items ADD COLUMN is_screenshot INTEGER NOT NULL DEFAULT 0;
-        """),
-        (7, """
-        ALTER TABLE clipboard_items ADD COLUMN fp INTEGER;
-        DROP TRIGGER IF EXISTS clipboard_items_au;
-        CREATE TRIGGER clipboard_items_au
-        AFTER UPDATE ON clipboard_items
-        WHEN old.content IS NOT new.content
-          OR old.ocr_text IS NOT new.ocr_text
-          OR old.source_app_name IS NOT new.source_app_name
-        BEGIN
-            INSERT INTO clipboard_fts(clipboard_fts, rowid, content, ocr_text, source_app_name)
-            VALUES ('delete', old.rowid, old.content, coalesce(old.ocr_text,''), coalesce(old.source_app_name,''));
-            INSERT INTO clipboard_fts(rowid, content, ocr_text, source_app_name)
-            VALUES (new.rowid, new.content, coalesce(new.ocr_text,''), coalesce(new.source_app_name,''));
-        END;
-        """)
-    ]
-
-    static var currentSchemaVersion: Int {
-        migrations.last?.version ?? 0
-    }
 
     init(storageDirectory: URL) {
         try? FileManager.default.createDirectory(at: storageDirectory, withIntermediateDirectories: true)
@@ -182,116 +42,6 @@ final class SQLiteHistoryStore: ClipboardHistoryStore, @unchecked Sendable {
         }
         cachedStatements.removeAll()
         if let db { sqlite3_close(db) }
-    }
-
-    func searchFTS(_ query: String, limit: Int = 500) -> [UUID] {
-        withDatabaseLock {
-            searchFTSLocked(query, limit: limit)
-        }
-    }
-
-    private func searchFTSLocked(_ query: String, limit: Int) -> [UUID] {
-        guard let db else { return [] }
-        let boundedLimit = max(0, min(limit, Int(Int32.max)))
-        guard boundedLimit > 0 else { return [] }
-        let rawTokens = query.components(separatedBy: .whitespacesAndNewlines).filter { !$0.isEmpty }
-        guard !rawTokens.isEmpty else { return [] }
-        let sanitized = sanitizeFTSQuery(query)
-        guard !sanitized.isEmpty else {
-            return searchLikeLocked(tokens: rawTokens, limit: boundedLimit)
-        }
-
-        let sql = """
-        SELECT ci.id
-        FROM clipboard_fts
-        JOIN clipboard_items ci ON ci.rowid = clipboard_fts.rowid
-        WHERE clipboard_fts MATCH ?
-        ORDER BY ci.is_pinned DESC, bm25(clipboard_fts) ASC
-        LIMIT ?
-        """
-        guard let stmt = cachedStatement(sql) else {
-            return searchLikeLocked(tokens: sanitized.components(separatedBy: " "), limit: boundedLimit)
-        }
-        defer { sqlite3_reset(stmt); sqlite3_clear_bindings(stmt) }
-        sqlite3_bind_text(stmt, 1, sanitized, -1, SQLITE_TRANSIENT_DESTRUCTOR)
-        sqlite3_bind_int(stmt, 2, Int32(boundedLimit))
-
-        var uuids: [UUID] = []
-        while sqlite3_step(stmt) == SQLITE_ROW {
-            if let idStr = columnText(stmt, 0), let uuid = UUID(uuidString: idStr) {
-                uuids.append(uuid)
-            }
-        }
-        if !uuids.isEmpty { return uuids }
-        return searchLikeLocked(tokens: rawTokens, limit: boundedLimit)
-    }
-
-    private func searchLikeLocked(tokens: [String], limit: Int) -> [UUID] {
-        guard let db else { return [] }
-        let terms = tokens.filter { !$0.isEmpty }
-        guard !terms.isEmpty else { return [] }
-        let boundedLimit = max(0, min(limit, Int(Int32.max)))
-        guard boundedLimit > 0 else { return [] }
-
-        let whereClause = terms.map { _ in "(content LIKE ? ESCAPE '\\' OR ocr_text LIKE ? ESCAPE '\\' OR source_app_name LIKE ? ESCAPE '\\')" }.joined(separator: " AND ")
-        let sql = """
-        SELECT id
-        FROM clipboard_items
-        WHERE \(whereClause)
-        ORDER BY is_pinned DESC, timestamp DESC
-        LIMIT ?
-        """
-        var stmt: OpaquePointer?
-        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return [] }
-        defer { sqlite3_finalize(stmt) }
-
-        var bindIndex: Int32 = 1
-        for term in terms {
-            let pattern = "%\(Self.escapeLikePattern(term))%"
-            sqlite3_bind_text(stmt, bindIndex, pattern, -1, SQLITE_TRANSIENT_DESTRUCTOR)
-            sqlite3_bind_text(stmt, bindIndex + 1, pattern, -1, SQLITE_TRANSIENT_DESTRUCTOR)
-            sqlite3_bind_text(stmt, bindIndex + 2, pattern, -1, SQLITE_TRANSIENT_DESTRUCTOR)
-            bindIndex += 3
-        }
-        sqlite3_bind_int(stmt, bindIndex, Int32(boundedLimit))
-
-        var uuids: [UUID] = []
-        while sqlite3_step(stmt) == SQLITE_ROW {
-            if let idStr = columnText(stmt!, 0), let uuid = UUID(uuidString: idStr) {
-                uuids.append(uuid)
-            }
-        }
-        return uuids
-    }
-
-    static func escapeLikePattern(_ term: String) -> String {
-        term.replacingOccurrences(of: "\\", with: "\\\\")
-            .replacingOccurrences(of: "%", with: "\\%")
-            .replacingOccurrences(of: "_", with: "\\_")
-    }
-
-    static func sanitizeFTSQuery(_ raw: String) -> String {
-        var cleaned = raw
-        for ch: Character in "\"*()^:-+{}~," {
-            cleaned = cleaned.replacingOccurrences(of: String(ch), with: " ")
-        }
-        let reserved: Set<String> = ["AND", "OR", "NOT", "NEAR"]
-        let tokens = cleaned
-            .components(separatedBy: .whitespacesAndNewlines)
-            .compactMap { token -> String? in
-                guard !token.isEmpty, !reserved.contains(token.uppercased()) else { return nil }
-                if token.count >= 3 { return token }
-                if token.count == 2, token.unicodeScalars.allSatisfy({ $0.value > 0x2E7F }) {
-                    return "\"\(token)\""
-                }
-                return nil
-            }
-        guard !tokens.isEmpty else { return "" }
-        return tokens.joined(separator: " ")
-    }
-
-    private func sanitizeFTSQuery(_ raw: String) -> String {
-        Self.sanitizeFTSQuery(raw)
     }
 
     func loadItems() throws -> [ClipboardItem] {
@@ -1135,60 +885,6 @@ final class SQLiteHistoryStore: ClipboardHistoryStore, @unchecked Sendable {
         return true
     }
 
-    private func readRow(_ stmt: OpaquePointer) -> ClipboardItem? {
-        guard let idStr = columnText(stmt, 0), let id = UUID(uuidString: idStr),
-              let typeStr = columnText(stmt, 3), let type = ClipboardItem.ItemType(rawValue: typeStr)
-        else { return nil }
-
-        var content = columnText(stmt, 1) ?? ""
-        var rtfData: Data?
-        if let blob = sqlite3_column_blob(stmt, 2) {
-            let len = sqlite3_column_bytes(stmt, 2)
-            rtfData = Data(bytes: blob, count: Int(len))
-        }
-        let isEnc = sqlite3_column_int(stmt, 16) != 0
-        if isEnc {
-            if sqlite3_column_type(stmt, 14) != SQLITE_NULL,
-               let blob = sqlite3_column_blob(stmt, 14) {
-                let len = sqlite3_column_bytes(stmt, 14)
-                let encData = Data(bytes: blob, count: Int(len))
-                if let dec = try? EncryptionService.shared.decrypt(encData),
-                   let str = String(data: dec, encoding: .utf8) {
-                    content = str
-                }
-            }
-            if sqlite3_column_type(stmt, 15) != SQLITE_NULL,
-               let blob = sqlite3_column_blob(stmt, 15) {
-                let len = sqlite3_column_bytes(stmt, 15)
-                let encData = Data(bytes: blob, count: Int(len))
-                rtfData = try? EncryptionService.shared.decrypt(encData)
-            }
-        }
-        let timestamp = Date(timeIntervalSinceReferenceDate: sqlite3_column_double(stmt, 4))
-        let isPinned = sqlite3_column_int(stmt, 5) != 0
-        let useCount = Int(sqlite3_column_int(stmt, 6))
-        let imageHash = columnText(stmt, 7)
-        let imageFileName = columnText(stmt, 8)
-        let ocrText = columnText(stmt, 9)
-        let sourceBundleID = columnText(stmt, 10)
-        let sourceAppName = columnText(stmt, 11)
-        let isSensitive = sqlite3_column_int(stmt, 12) != 0
-        var expiresAt: Date?
-        if sqlite3_column_type(stmt, 13) != SQLITE_NULL {
-            expiresAt = Date(timeIntervalSinceReferenceDate: sqlite3_column_double(stmt, 13))
-        }
-        let isScreenshot = sqlite3_column_count(stmt) > 17 && sqlite3_column_int(stmt, 17) != 0
-
-        return ClipboardItem(
-            id: id, content: content, rtfData: rtfData, type: type,
-            timestamp: timestamp, isPinned: isPinned, useCount: useCount,
-            imageHash: imageHash, imageFileName: imageFileName, ocrText: ocrText,
-            sourceBundleID: sourceBundleID, sourceAppName: sourceAppName,
-            isSensitive: isSensitive, expiresAt: expiresAt,
-            isScreenshot: isScreenshot
-        )
-    }
-
     private func itemCountLocked() -> Int {
         guard let db else { return 0 }
         var stmt: OpaquePointer?
@@ -1285,11 +981,6 @@ final class SQLiteHistoryStore: ClipboardHistoryStore, @unchecked Sendable {
         } else {
             sqlite3_bind_null(stmt, index)
         }
-    }
-
-    private func columnText(_ stmt: OpaquePointer, _ index: Int32) -> String? {
-        guard let cStr = sqlite3_column_text(stmt, index) else { return nil }
-        return String(cString: cStr)
     }
 
     private func withDatabaseLock<T>(_ work: () throws -> T) rethrows -> T {

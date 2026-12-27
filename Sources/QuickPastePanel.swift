@@ -11,15 +11,15 @@ class QuickPastePanel: ObservableObject {
     private(set) var isVisible = false
     private weak var clipboardManager: ClipboardManager?
     private var clickMonitor: Any?
-    private var targetApp: NSRunningApplication?
+    private(set) var targetApp: NSRunningApplication?
 
     private init() {}
 
-    func show(clipboardManager: ClipboardManager, at cursorLocation: NSPoint? = nil) {
+    func show(clipboardManager: ClipboardManager, target: NSRunningApplication?, at cursorLocation: NSPoint? = nil) {
         guard !isVisible else { return }
         let location = cursorLocation ?? CursorLocator.shared.cursorLocation() ?? defaultLocation()
         self.clipboardManager = clipboardManager
-        self.targetApp = NSWorkspace.shared.frontmostApplication
+        self.targetApp = target
 
         Task { @MainActor [weak clipboardManager] in
             await clipboardManager?.refreshClipboardAndDrain()
@@ -27,8 +27,8 @@ class QuickPastePanel: ObservableObject {
 
         let view = QuickPasteView(clipboardManager: clipboardManager) { [weak self] in
             self?.hide()
-        } onPaste: { [weak self] item in
-            self?.pasteAndClose(item: item)
+        } onPaste: { [weak self] item, plain in
+            self?.pasteAndClose(item: item, asPlainText: plain)
         }
         let controller = NSHostingController(rootView: view)
         hostingController = controller
@@ -99,7 +99,7 @@ class QuickPastePanel: ObservableObject {
         }
     }
 
-    func hide() {
+    func hide(restoreFocus: Bool = true) {
         guard isVisible else { return }
         isVisible = false
         let hidingPanel = panel
@@ -109,41 +109,34 @@ class QuickPastePanel: ObservableObject {
             ctx.timingFunction = CAMediaTimingFunction(name: .easeIn)
             panel?.animator().alphaValue = 0
         }, completionHandler: { [weak self] in
-            guard let self else { return }
-            guard self.panel === hidingPanel else { return }
-            self.panel?.orderOut(nil)
-            self.panel?.setFrame(originalFrame, display: false)
-            self.panel?.alphaValue = 1
-            self.panel = nil
-            self.hostingController = nil
+            Task { @MainActor [weak self] in
+                hidingPanel?.orderOut(nil)
+                guard let self, self.panel === hidingPanel else { return }
+                self.panel?.setFrame(originalFrame, display: false)
+                self.panel?.alphaValue = 1
+                self.panel = nil
+                self.hostingController = nil
+            }
         })
         if let monitor = clickMonitor {
             NSEvent.removeMonitor(monitor)
             clickMonitor = nil
         }
-        if let app = targetApp {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
-                app.activate(options: .activateIgnoringOtherApps)
-                self?.targetApp = nil
-            }
+        let app = targetApp
+        targetApp = nil
+        if restoreFocus, NSWorkspace.shared.frontmostApplication == NSRunningApplication.current {
+            app?.activate(options: .activateIgnoringOtherApps)
         }
     }
 
-    private func pasteAndClose(item: ClipboardItem) {
-        guard let cm = clipboardManager else { return }
-        let finish: () -> Void = { [weak self] in
-            guard let self else { return }
-            let app = self.targetApp
-            self.hide()
-            PasteEngine.shared.paste(into: app)
-        }
+    private func pasteAndClose(item: ClipboardItem, asPlainText: Bool) {
+        guard let cm = clipboardManager, let panel else { return }
+        let target = targetApp
         let copyAndFinish: () -> Void = { [weak self] in
-            guard cm.copyToClipboard(item) else {
-                UserNotifier.shared.show(LanguageManager.shared.l("paste.failed.copy"), kind: .warning)
-                self?.hide()
-                return
-            }
-            finish()
+            guard let self, self.isVisible, self.panel === panel else { return }
+            cm.pasteCoordinator.paste(item, to: target, asPlainText: asPlainText, beforeSending: {
+                self.hide(restoreFocus: false)
+            })
         }
         if item.isSensitive {
             Task { @MainActor in
@@ -170,7 +163,7 @@ class QuickPastePanel: ObservableObject {
     private func clampToScreen(location: NSPoint, panelSize: NSSize) -> NSPoint {
         let containing = NSScreen.screens.first { $0.frame.contains(location) }
         let screenFrame = (containing ?? NSScreen.main)?.visibleFrame ?? .zero
-        var x = location.x + 8
+        let x = location.x + 8
         var y = location.y - panelSize.height - 4
         if y < screenFrame.minY { y = location.y + 20 }
         return PopupPlacement.clamp(origin: NSPoint(x: x, y: y), size: panelSize, within: screenFrame)
@@ -215,10 +208,11 @@ final class CursorLocator {
 struct QuickPasteView: View {
     @ObservedObject var clipboardManager: ClipboardManager
     let onDismiss: () -> Void
-    let onPaste: (ClipboardItem) -> Void
+    let onPaste: (ClipboardItem, Bool) -> Void
     @State private var hoveredIndex: Int?
     @State private var searchText = ""
     @State private var searchResults: [ClipboardItem]?
+    @State private var isSearching = false
     @FocusState private var isFocused: Bool
 
     private let maxItems = 9
@@ -239,7 +233,11 @@ struct QuickPasteView: View {
                     ForEach(Array(displayItems.enumerated()), id: \.element.id) { index, item in
                         quickRow(index: index, item: item)
                     }
-                    if displayItems.isEmpty {
+                    if isSearching {
+                        ProgressView()
+                            .controlSize(.small)
+                            .padding(.vertical, 30)
+                    } else if displayItems.isEmpty {
                         Text(LanguageManager.shared.l("search.noResults"))
                             .font(.system(size: 12))
                             .foregroundStyle(.tertiary)
@@ -261,9 +259,9 @@ struct QuickPasteView: View {
         .background(KeyboardShortcutHandler(
             onNumberPressed: { num in selectAndPaste(at: num) },
             onArrowPressed: { dir in moveHover(dir) },
-            onEnterPressed: { _ in
+            onEnterPressed: { plain in
                 if let idx = hoveredIndex, idx < displayItems.count {
-                    onPaste(displayItems[idx])
+                    onPaste(displayItems[idx], plain)
                 }
             },
             onEscPressed: {
@@ -279,18 +277,33 @@ struct QuickPasteView: View {
                 isFocused = true
             }
         }
-        .onChange(of: searchText) { _ in
+        .task(id: SearchRequest(query: searchText, revision: clipboardManager.historyRevision)) {
             hoveredIndex = nil
-            refreshSearch()
-        }
-        .onReceive(clipboardManager.$historyRevision) { _ in
-            if searchResults != nil { refreshSearch() }
+            let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !query.isEmpty else {
+                isSearching = false
+                searchResults = nil
+                return
+            }
+            isSearching = true
+            searchResults = []
+            try? await Task.sleep(nanoseconds: 100_000_000)
+            guard !Task.isCancelled else { return }
+            let snapshot = clipboardManager.searchSnapshot()
+            let limit = maxItems
+            let matches = await ClipboardSearchService.inBackground {
+                ClipboardSearchService.search(query, limit: limit, snapshot: snapshot)
+            }
+            if !Task.isCancelled {
+                searchResults = matches
+                isSearching = false
+            }
         }
     }
 
-    private func refreshSearch() {
-        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        searchResults = query.isEmpty ? nil : clipboardManager.search(query, limit: maxItems)
+    private struct SearchRequest: Equatable {
+        let query: String
+        let revision: UInt64
     }
 
     private var displayItems: [ClipboardItem] {
@@ -373,7 +386,7 @@ struct QuickPasteView: View {
             hoveredIndex = hovering ? index : nil
         }
         .onTapGesture {
-            onPaste(item)
+            onPaste(item, false)
         }
         .contextMenu {
             Button(LanguageManager.shared.l("action.copy")) {
@@ -405,6 +418,6 @@ struct QuickPasteView: View {
 
     private func selectAndPaste(at num: Int) {
         guard num > 0 && num <= displayItems.count else { return }
-        onPaste(displayItems[num - 1])
+        onPaste(displayItems[num - 1], false)
     }
 }

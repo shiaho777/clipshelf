@@ -204,7 +204,8 @@
 "quickpaste.hint" = "1–9 paste · ↑↓ navigate · ↵ select · Esc close";
 "hotkey.quickPaste" = "Quick Paste Shortcut";
 
-"paste.failed.noTarget" = "No target app to paste into. Content is on the clipboard — press ⌘V manually.";
+"paste.failed.noTarget" = "No target app is available. Switch to the destination app and try again.";
+"paste.failed.changed" = "The clipboard changed while switching apps. Paste cancelled.";
 "paste.failed.secureInput" = "A password field is active, so auto-paste is blocked. Content is copied — press ⌘V manually.";
 "paste.failed.activation" = "The target app did not come to the front in time. Content is copied — press ⌘V manually.";
 "paste.failed.keystroke" = "Cannot simulate keystrokes. Check Accessibility permission, then press ⌘V manually.";

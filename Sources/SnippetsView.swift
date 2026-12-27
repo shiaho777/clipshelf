@@ -51,9 +51,6 @@ struct SnippetsView: View {
                             SnippetRow(snippet: snippet, lang: lang)
                                 .contentShape(Rectangle())
                                 .onTapGesture {
-                                    let pb = NSPasteboard.general
-                                    pb.clearContents()
-                                    pb.setString(snippet.content, forType: .string)
                                     onPaste?(snippet.content)
                                 }
                                 .contextMenu {

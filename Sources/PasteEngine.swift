@@ -4,6 +4,7 @@ import os
 
 enum PasteFailure: Equatable {
     case noTargetApp
+    case clipboardChanged
     case secureInput
     case activationTimeout
     case keystrokeUnavailable
@@ -43,19 +44,30 @@ final class PasteEngine {
 
     private init() {}
 
-    func paste(into targetApp: NSRunningApplication?, pollInterval: TimeInterval = 0.05, activationTimeout: TimeInterval = 2.0) {
+    func paste(
+        into targetApp: NSRunningApplication,
+        pollInterval: TimeInterval = 0.05,
+        activationTimeout: TimeInterval = 2.0,
+        whileCurrent: @escaping () -> Bool,
+        onFailure: @escaping () -> Void
+    ) {
         generation &+= 1
         let currentGeneration = generation
         activeTask?.cancel()
-        guard let targetApp, !targetApp.isTerminated else {
-            notifyFailure(.noTargetApp)
-            return
-        }
         activeTask = Task { @MainActor [weak self] in
+            var sent = false
+            defer { if !sent { onFailure() } }
             let start = Date()
-            var didRequestActivation = false
             while !Task.isCancelled {
                 guard let self, self.generation == currentGeneration else { return }
+                guard !targetApp.isTerminated else {
+                    self.notifyFailure(.noTargetApp)
+                    return
+                }
+                guard whileCurrent() else {
+                    self.notifyFailure(.clipboardChanged)
+                    return
+                }
                 let frontmostMatches = NSWorkspace.shared.frontmostApplication?.processIdentifier == targetApp.processIdentifier
                 let decision = PasteOutcomePolicy.decide(
                     frontmostMatchesTarget: frontmostMatches,
@@ -66,16 +78,14 @@ final class PasteEngine {
                 )
                 switch decision {
                 case .sendKeystroke:
-                    Self.postCmdV()
+                    sent = Self.postCmdV()
+                    if !sent { self.notifyFailure(.keystrokeUnavailable) }
                     return
                 case .fail(let failure):
                     self.notifyFailure(failure)
                     return
                 case .retryActivation:
-                    if !didRequestActivation || !frontmostMatches {
-                        targetApp.activate(options: .activateIgnoringOtherApps)
-                        didRequestActivation = true
-                    }
+                    targetApp.activate(options: .activateIgnoringOtherApps)
                     try? await Task.sleep(nanoseconds: UInt64(pollInterval * 1_000_000_000))
                 }
             }
@@ -100,6 +110,7 @@ final class PasteEngine {
         let lang = LanguageManager.shared
         switch failure {
         case .noTargetApp: return lang.l("paste.failed.noTarget")
+        case .clipboardChanged: return lang.l("paste.failed.changed")
         case .secureInput: return lang.l("paste.failed.secureInput")
         case .activationTimeout: return lang.l("paste.failed.activation")
         case .keystrokeUnavailable: return lang.l("paste.failed.keystroke")
@@ -110,13 +121,14 @@ final class PasteEngine {
         CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: true) != nil
     }
 
-    static func postCmdV() {
+    static func postCmdV() -> Bool {
         let source = CGEventSource(stateID: .combinedSessionState)
         guard let keyDown = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: true),
-              let keyUp = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: false) else { return }
+              let keyUp = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: false) else { return false }
         keyDown.flags = .maskCommand
         keyUp.flags = .maskCommand
         keyDown.post(tap: .cgSessionEventTap)
         keyUp.post(tap: .cgSessionEventTap)
+        return true
     }
 }

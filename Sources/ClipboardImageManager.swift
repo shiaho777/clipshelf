@@ -93,7 +93,6 @@ enum ClipboardImageStoragePreparation {
 @MainActor
 final class ClipboardImageManager {
     private let imageStore: ClipboardImageStore
-    var fileStore: ClipboardImageStore { imageStore }
     private let ocrService: OCRServiceProtocol
     private let imagePrefetchQueue = DispatchQueue(label: "ClipShelf.imagePrefetch", qos: .utility)
     private let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "ClipShelf", category: "ImageManager")
@@ -214,28 +213,44 @@ final class ClipboardImageManager {
         _ = ImageCache.shared.image(for: id, data: data, fileName: fileName)
     }
 
-    func deleteImageFile(for item: ClipboardItem, remainingItems: [ClipboardItem]) {
-        guard let fileName = item.imageFileName else {
-            ImageCache.shared.remove(item.id)
-            return
+    func removeImages(
+        for removed: [ClipboardItem], keeping retained: [ClipboardItem],
+        history: ClipboardHistoryStore, background: Bool = false
+    ) {
+        let images = removed.filter { $0.type == .image }
+        guard !images.isEmpty else { return }
+        let ids = Set(images.map(\.id))
+        let names = Set(retained.lazy.compactMap(\.imageFileName))
+        let log = logger
+        let store = imageStore
+        let cleanup: @Sendable () -> Void = {
+            guard let stored = try? history.allImageFileNames(excludingIDs: ids) else {
+                log.error("Could not enumerate image references; skipping image file deletion")
+                return
+            }
+            let unreferenced = Set(images.compactMap(\.imageFileName)).subtracting(names).subtracting(stored)
+            for fileName in unreferenced { store.deleteImageFile(named: fileName) }
+            for item in images {
+                ImageCache.shared.remove(
+                    item.id, fileName: item.imageFileName,
+                    removeSharedImage: item.imageFileName.map(unreferenced.contains) ?? false
+                )
+            }
         }
-        let hasOtherReferences = remainingItems.contains { $0.id != item.id && $0.imageFileName == fileName }
-        deleteImageFile(for: item, hasOtherReferences: hasOtherReferences)
+        if background {
+            Task.detached(priority: .utility, operation: cleanup)
+        } else {
+            cleanup()
+        }
     }
 
-    func deleteImageFile(for item: ClipboardItem, hasOtherReferences: Bool) {
-        guard let fileName = item.imageFileName else {
-            ImageCache.shared.remove(item.id)
-            return
+    func pruneImages(keeping retained: [ClipboardItem], history: ClipboardHistoryStore) {
+        let names = Set(retained.lazy.compactMap(\.imageFileName))
+        let store = imageStore
+        Task.detached(priority: .utility) {
+            guard let stored = try? history.allImageFileNames(excludingIDs: []) else { return }
+            store.pruneOrphanedFiles(referencedFileNames: stored.union(names))
         }
-        if !hasOtherReferences {
-            imageStore.deleteImageFile(named: fileName)
-        }
-        ImageCache.shared.remove(item.id, fileName: fileName, removeSharedImage: !hasOtherReferences)
-    }
-
-    func pruneOrphanedFiles(referencedFileNames: Set<String>) {
-        imageStore.pruneOrphanedFiles(referencedFileNames: referencedFileNames)
     }
 
     func recognizeText(in imageData: Data, completion: @escaping (String?) -> Void) {

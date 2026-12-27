@@ -55,9 +55,18 @@ class ClipboardManager: ObservableObject {
             noteHistoryMutation()
         }
     }
-    var targetBundleID: String?
-    var onItemSelected: (() -> Void)?
-    
+    private(set) lazy var pasteCoordinator = ClipboardPasteCoordinator(
+        pasteboard: pasteboard,
+        smartPasteEnabled: { [weak self] in self?.smartPasteEnabled == true },
+        imagePayload: { [weak self] item in self?.imageManager.pasteboardPayload(for: item) },
+        didWrite: { [weak self] item, description in
+            guard let self else { return }
+            if let description { self.lastSmartPasteDescription = description }
+            self.monitor.acknowledgeChangeCount()
+            self.incrementUseCount(for: item.id)
+        }
+    )
+
     private let pasteboard: NSPasteboard
     private var cleanupTimer: Timer?
     private var cachedExcludedBundleIDs: Set<String> = ClipboardManager.defaultExcludedBundleIDs
@@ -68,11 +77,8 @@ class ClipboardManager: ObservableObject {
     private let persistence: ClipboardPersistenceCoordinator
     let ruleEngine = ClipboardRuleEngine()
     private let ruleStore: ClipboardRuleStore
-    private var embeddingCache: [UUID: [Float32]] = [:]
-    private var embeddingCacheOrder: [UUID] = []
-    private let maxEmbeddingCacheEntries = 8_000
+    private let embeddings = ClipboardEmbeddingCache()
     private let startupOCRMigrationLimit = 24
-    private var pasteboardDataProviders: [NSPasteboardItemDataProvider] = []
     private let historyIndex = ClipboardHistoryIndex()
     private var ocrQueue: ClipboardOCRQueue!
     private var expirySweepTimer: Timer?
@@ -80,7 +86,6 @@ class ClipboardManager: ObservableObject {
     let imageManager: ClipboardImageManager
     private let prefs: ClipboardPreferencesManager
     private var ingestPipeline: ClipboardIngestPipeline!
-    private var captureDispatcher: ClipboardCaptureDispatcher!
     private var isInitializing = true
     private var deletedIDTombstones: Set<UUID> = []
     private var suppressItemsPublish = false
@@ -176,9 +181,6 @@ class ClipboardManager: ObservableObject {
             }
             removeIDsFromIndexes(unresolved)
             ocrQueue?.remove(ids: unresolved)
-            for id in unresolved {
-                embeddingCache.removeValue(forKey: id)
-            }
             deletedIDTombstones.formUnion(unresolved)
             removed.append(contentsOf: coldRemoved)
             removedIDs.formUnion(unresolved)
@@ -186,9 +188,7 @@ class ClipboardManager: ObservableObject {
         if !removed.isEmpty {
             removeIDsFromIndexes(removedIDs)
             ocrQueue?.remove(ids: removedIDs)
-            for id in removedIDs {
-                embeddingCache.removeValue(forKey: id)
-            }
+            embeddings.remove(removedIDs)
             recomputePinnedCount()
             totalStoredCount = max(0, totalStoredCount - removed.count)
             deletedIDTombstones.formUnion(removedIDs)
@@ -248,23 +248,7 @@ class ClipboardManager: ObservableObject {
     }
 
     private func deleteImageFiles(for removedItems: [ClipboardItem]) {
-        let imageItems = removedItems.filter { $0.type == .image }
-        guard !imageItems.isEmpty else { return }
-        let removedIDs = Set(imageItems.map(\.id))
-        var stillReferenced: Set<String>
-        if let refs = try? historyStore.allImageFileNames(excludingIDs: removedIDs) {
-            stillReferenced = refs
-            stillReferenced.formUnion(items.lazy.compactMap(\.imageFileName))
-        } else {
-            logger.error("Could not enumerate image references; skipping image file deletion")
-            return
-        }
-        for item in imageItems {
-            imageManager.deleteImageFile(
-                for: item,
-                hasOtherReferences: stillReferenced.contains(item.imageFileName ?? "")
-            )
-        }
+        imageManager.removeImages(for: removedItems, keeping: items, history: historyStore)
     }
 
     private func persistItemIncrementally(_ item: ClipboardItem) {
@@ -314,7 +298,7 @@ class ClipboardManager: ObservableObject {
 
         self.imageManager = ClipboardImageManager(imageStore: resolvedImageStore, ocrService: resolvedOCR)
         self.prefs = ClipboardPreferencesManager(preferencesStore: resolvedPreferencesStore)
-        self.monitor = ClipboardMonitor()
+        self.monitor = ClipboardMonitor(pasteboard: pasteboard)
         self.persistence = ClipboardPersistenceCoordinator(
             historyStore: self.historyStore,
             logger: self.logger
@@ -375,83 +359,23 @@ class ClipboardManager: ObservableObject {
         Task { [weak self] in
             guard let self else { return }
             try? await Task.sleep(nanoseconds: 5_000_000_000)
-            if var orphanRefs = try? self.historyStore.allImageFileNames(excludingIDs: []) {
-                orphanRefs.formUnion(self.items.lazy.compactMap(\.imageFileName))
-                self.imageManager.pruneOrphanedFiles(referencedFileNames: orphanRefs)
-            } else {
-                self.logger.error("Skipping orphan image prune — could not enumerate referenced files")
-            }
+            self.imageManager.pruneImages(keeping: self.items, history: self.historyStore)
             try? await Task.sleep(nanoseconds: 5_000_000_000)
             self.migrateOCRForExistingImages()
         }
     }
 
     private func configureCapturePipeline() {
-        captureDispatcher = ClipboardCaptureDispatcher(
-            addText: { [weak self] content, sourceBundleID, sourceAppName, isSensitive, expiresAt, autoPin in
-                guard let self else {
-                    return ClipboardItem(content: content, type: .text)
-                }
-                return self.addTextItem(
-                    content: content,
-                    sourceBundleID: sourceBundleID,
-                    sourceAppName: sourceAppName,
-                    isSensitive: isSensitive,
-                    expiresAt: expiresAt,
-                    autoPin: autoPin
-                )
-            },
-            addRichText: { [weak self] content, rtfData, sourceBundleID, sourceAppName, isSensitive, expiresAt, autoPin in
-                guard let self else {
-                    return ClipboardItem(content: content, rtfData: rtfData, type: .richText)
-                }
-                return self.addRichTextItem(
-                    content: content,
-                    rtfData: rtfData,
-                    sourceBundleID: sourceBundleID,
-                    sourceAppName: sourceAppName,
-                    isSensitive: isSensitive,
-                    expiresAt: expiresAt,
-                    autoPin: autoPin
-                )
-            },
-            addImage: { [weak self] imageData, sourceBundleID, sourceAppName, fileExtension, isSensitive, expiresAt, autoPin, isScreenshot, completion in
-                self?.prepareAndAddImageItem(
-                    imageData: imageData,
-                    sourceBundleID: sourceBundleID,
-                    sourceAppName: sourceAppName,
-                    fileExtension: fileExtension,
-                    isScreenshot: isScreenshot,
-                    isSensitive: isSensitive,
-                    expiresAt: expiresAt,
-                    autoPin: autoPin,
-                    completion: completion
-                )
-            },
-            addFileURL: { [weak self] paths, sourceBundleID, sourceAppName, isSensitive, expiresAt, autoPin, isScreenshot in
-                guard let self else {
-                    return ClipboardItem(content: "", type: .fileURL)
-                }
-                return self.addFileURLItem(
-                    paths: paths,
-                    sourceBundleID: sourceBundleID,
-                    sourceAppName: sourceAppName,
-                    isSensitive: isSensitive,
-                    expiresAt: expiresAt,
-                    autoPin: autoPin,
-                    isScreenshot: isScreenshot
-                )
-            }
-        )
-        ingestPipeline = ClipboardIngestPipeline(ruleEngine: ruleEngine) { [weak self] content, isSensitive, expiresAt, autoPin in
-            self?.dispatchAdd(content, isSensitive: isSensitive, expiresAt: expiresAt, autoPin: autoPin)
+        let dispatcher = ClipboardCaptureDispatcher(manager: self)
+        ingestPipeline = ClipboardIngestPipeline(ruleEngine: ruleEngine) { content, sensitive, expiry, pin in
+            dispatcher.dispatch(content, isSensitive: sensitive, expiresAt: expiry, autoPin: pin)
         }
     }
 
     private func configureRuntimeCallbacks(startRuntimeServices: Bool) {
         monitor.excludedBundleIDs = cachedExcludedBundleIDs
         monitor.onCapture = { [weak self] content in
-            self?.handleCapturedContent(content)
+            self?.ingestPipeline.handle(content)
         }
         if startRuntimeServices {
             monitor.start()
@@ -467,14 +391,6 @@ class ClipboardManager: ObservableObject {
         expirySweepTimer?.invalidate()
     }
     
-    private func handleCapturedContent(_ content: CapturedContent) {
-        ingestPipeline.handle(content)
-    }
-    
-    private func dispatchAdd(_ content: CapturedContent, isSensitive: Bool = false, expiresAt: Date? = nil, autoPin: Bool = false) {
-        captureDispatcher.dispatch(content, isSensitive: isSensitive, expiresAt: expiresAt, autoPin: autoPin)
-    }
-    
     private func configureCleanupTimer() {
         cleanupTimer?.invalidate()
         guard autoCleanupInterval > 0 else {
@@ -482,14 +398,14 @@ class ClipboardManager: ObservableObject {
             return
         }
         cleanupTimer = Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { [weak self] _ in
-            self?.cleanupOldItems()
+            Task { @MainActor [weak self] in self?.cleanupOldItems() }
         }
     }
 
     private func configureExpirySweepTimer() {
         expirySweepTimer?.invalidate()
         expirySweepTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
-            self?.purgeExpiredItems()
+            Task { @MainActor [weak self] in self?.purgeExpiredItems() }
         }
     }
     
@@ -588,7 +504,7 @@ class ClipboardManager: ObservableObject {
         insertItemIntoIndexes(item, at: insertAt)
         SpotlightIndexService.shared.indexItem(item)
         if scheduleEmbedding {
-            self.scheduleEmbedding(for: item)
+            embeddings.schedule(item, in: historyStore)
         }
         trimToLimit()
         persistItemIncrementally(item)
@@ -635,7 +551,7 @@ class ClipboardManager: ObservableObject {
         return insertNewHistoryItem(newItem, duplicateIDs: duplicateIDs, enqueueOCR: true)
     }
 
-    private func prepareAndAddImageItem(imageData: Data, sourceBundleID: String? = nil, sourceAppName: String? = nil, fileExtension: String? = nil, isScreenshot: Bool = false, isSensitive: Bool = false, expiresAt: Date? = nil, autoPin: Bool = false, completion: ((ClipboardItem) -> Void)? = nil) {
+    func prepareAndAddImageItem(imageData: Data, sourceBundleID: String? = nil, sourceAppName: String? = nil, fileExtension: String? = nil, isScreenshot: Bool = false, isSensitive: Bool = false, expiresAt: Date? = nil, autoPin: Bool = false, completion: ((ClipboardItem) -> Void)? = nil) {
         Task { [weak self] in
             guard let self else { return }
             let prepared = await self.imageManager.prepareImageFile(imageData, fileExtension: fileExtension)
@@ -684,44 +600,30 @@ class ClipboardManager: ObservableObject {
     }
 
     @discardableResult
-    func copyToClipboard(_ item: ClipboardItem, autoPaste: Bool = false, asPlainText: Bool = false) -> Bool {
-        let result = ClipboardPasteboardWriter.write(
-            item: item,
-            to: pasteboard,
-            autoPaste: autoPaste,
-            asPlainText: asPlainText,
-            smartPasteEnabled: smartPasteEnabled,
-            targetBundleID: targetBundleID,
-            imagePayload: { [weak self] in
-                self?.imageManager.pasteboardPayload(for: item)
-            }
-        )
-        if result.didWrite {
-            pasteboardDataProviders = result.retainedProviders
-        }
-        if let description = result.smartPasteDescription {
-            lastSmartPasteDescription = description
-        }
-        guard result.didWrite else { return false }
-        incrementUseCount(for: item.id)
-        monitor.acknowledgeChangeCount()
-        if autoPaste { onItemSelected?() }
-        return true
+    func copyToClipboard(_ item: ClipboardItem) -> Bool {
+        pasteCoordinator.copy(item)
     }
-    
+
     func deleteItem(_ item: ClipboardItem) {
+        guard resolveItemIncludingColdStorage(id: item.id) != nil else { return }
         let removedItems = deleteItemsFromMemory(ids: [item.id])
         deleteImageFiles(for: removedItems)
-        SpotlightIndexService.shared.deindexItem(id: item.id)
         persistDeletedIDsIncrementally([item.id])
         noteHistoryMutation()
     }
     
     func togglePin(_ item: ClipboardItem) {
-        guard let index = indexForItem(id: item.id),
-              let result = ClipboardHistoryOrdering.reorderedAfterTogglingPin(items: items, at: index) else {
-            return
+        let existingIndex = indexForItem(id: item.id)
+        var candidates = items
+        let index: Int
+        if let existing = existingIndex {
+            index = existing
+        } else {
+            guard let stored = resolveItemIncludingColdStorage(id: item.id) else { return }
+            index = candidates.endIndex
+            candidates.append(stored)
         }
+        guard let result = ClipboardHistoryOrdering.reorderedAfterTogglingPin(items: candidates, at: index) else { return }
         items = result.items
         cachedPinnedCount = result.pinnedCount
         rebuildItemIndexes()
@@ -766,8 +668,9 @@ class ClipboardManager: ObservableObject {
             totalStoredCount = items.count
             if deleted.isEmpty && !plan.removedIDs.isEmpty {
                 persistDeletedIDsIncrementally(plan.removedIDs)
-            } else if !deleted.isEmpty {
             }
+            deletedIDTombstones.formUnion(deleted)
+            embeddings.remove(deleted.union(plan.removedIDs))
         } catch {
             logger.error("Failed to clear unpinned history: \(error.localizedDescription)")
             if !plan.removedIDs.isEmpty {
@@ -790,13 +693,21 @@ class ClipboardManager: ObservableObject {
         return targets.count
     }
     
-    func updateItemContent(_ item: ClipboardItem, newContent: String) {
-        guard let index = indexForItem(id: item.id) else { return }
-        items[index].content = newContent
-        updateIndexedItem(items[index], at: index)
-        persistItemIncrementally(items[index])
-        SpotlightIndexService.shared.indexItem(items[index])
+    @discardableResult
+    func updateItemContent(_ item: ClipboardItem, newContent: String) -> ClipboardItem? {
+        guard var edited = resolveItemIncludingColdStorage(id: item.id) else { return nil }
+        edited.content = newContent
+        edited.rtfData = nil
+        if let index = indexForItem(id: item.id) {
+            items[index] = edited
+            updateIndexedItem(edited, at: index)
+        } else {
+            historyIndex.setItem(edited)
+        }
+        persistItemIncrementally(edited)
+        SpotlightIndexService.shared.indexItem(edited)
         noteHistoryMutation()
+        return edited
     }
 
     func forceRefreshClipboard() {
@@ -822,15 +733,12 @@ class ClipboardManager: ObservableObject {
     }
 
     func searchSnapshot() -> ClipboardSearchService.Snapshot {
-        let store = historyStore
-        return ClipboardSearchService.Snapshot(
+        ClipboardSearchService.Snapshot(
             items: items,
             itemByID: itemByID,
-            embeddingCache: embeddingCache,
-            resolveMissingBatch: { ids in
-                (try? store.loadItems(ids: ids)) ?? [:]
-            },
-            searchFTS: { q, lim in store.searchFTS(q, limit: lim) }
+            embeddingCache: embeddings.vectors,
+            deletedIDs: deletedIDTombstones,
+            store: historyStore
         )
     }
 
@@ -871,51 +779,15 @@ class ClipboardManager: ObservableObject {
     }
 
     func deleteItem(byID id: UUID) {
-        guard let item = itemByID[id] else { return }
+        guard let item = resolveItemIncludingColdStorage(id: id) else { return }
         deleteItem(item)
     }
 
     func pinItem(byID id: UUID) {
-        guard let item = itemByID[id] else { return }
+        guard let item = resolveItemIncludingColdStorage(id: id) else { return }
         togglePin(item)
     }
     
-    private func scheduleEmbedding(for item: ClipboardItem) {
-        guard ClipboardEmbeddingPolicy.isEligible(item),
-              SemanticSearchService.shared.isAvailable,
-              let sqliteStore = historyStore as? SQLiteHistoryStore else { return }
-        warmEmbeddings(for: [item], store: sqliteStore)
-    }
-
-    private func warmEmbeddings(for candidates: [ClipboardItem], store: SQLiteHistoryStore) {
-        let cachedIDs = Set(embeddingCache.keys)
-        SemanticSearchService.shared.scheduleEmbeddingBatch(
-            for: candidates,
-            store: store,
-            cachedIDs: cachedIDs
-        ) { [weak self] fresh in
-            self?.mergeEmbeddingCache(fresh)
-        }
-    }
-
-    private func mergeEmbeddingCache(_ fresh: [UUID: [Float32]]) {
-        guard !fresh.isEmpty else { return }
-        for (id, vector) in fresh {
-            if embeddingCache[id] == nil {
-                embeddingCacheOrder.append(id)
-            }
-            embeddingCache[id] = vector
-        }
-        if embeddingCacheOrder.count > maxEmbeddingCacheEntries {
-            let evictCount = embeddingCacheOrder.count - maxEmbeddingCacheEntries
-            let evicted = embeddingCacheOrder.prefix(evictCount)
-            for id in evicted {
-                embeddingCache.removeValue(forKey: id)
-            }
-            embeddingCacheOrder.removeFirst(evictCount)
-        }
-    }
-
     private func enqueueOCR(for id: UUID) {
         ocrQueue?.enqueue(id)
     }
@@ -951,7 +823,7 @@ class ClipboardManager: ObservableObject {
                 let removedIDs = Set(trimmed.removed.map(\.id))
                 items = trimmed.items
                 removeIDsFromIndexes(removedIDs)
-                scheduleImageFileCleanup(for: trimmed.removed)
+                imageManager.removeImages(for: trimmed.removed, keeping: items, history: historyStore, background: true)
                 persistDeletedIDsIncrementally(removedIDs)
                 recomputePinnedCount()
             }
@@ -979,58 +851,17 @@ class ClipboardManager: ObservableObject {
         }
     }
 
-    private func scheduleImageFileCleanup(for removedItems: [ClipboardItem]) {
-        let imageItems = removedItems.filter { $0.type == .image }
-        guard !imageItems.isEmpty else { return }
-        let store = historyStore
-        let imageStore = imageManager.fileStore
-        let retainedNames = Set(items.lazy.compactMap(\.imageFileName))
-        let log = logger
-        Task.detached(priority: .utility) {
-            let removedIDs = Set(imageItems.map(\.id))
-            var stillReferenced: Set<String>
-            if let refs = try? store.allImageFileNames(excludingIDs: removedIDs) {
-                stillReferenced = refs
-                stillReferenced.formUnion(retainedNames)
-            } else {
-                log.error("Could not enumerate image references; skipping image file deletion")
-                return
-            }
-            var deletedFileNames: [String] = []
-            for item in imageItems {
-                guard let fileName = item.imageFileName else { continue }
-                if !stillReferenced.contains(fileName) {
-                    imageStore.deleteImageFile(named: fileName)
-                    deletedFileNames.append(fileName)
-                }
-            }
-            let removedIDsCopy = removedIDs
-            await MainActor.run {
-                for id in removedIDsCopy { ImageCache.shared.remove(id) }
-                for fileName in deletedFileNames { ImageCache.shared.removeShared(fileName: fileName) }
-            }
-        }
-    }
-    
     private func loadItems() {
         do {
             totalStoredCount = (try? historyStore.itemCount()) ?? 0
             items = try historyStore.loadItems(limit: hotWindowCount)
             rebuildItemIndexes()
             noteHistoryMutation()
-            warmLoadedEmbeddingsIfNeeded()
+            embeddings.warm(items, in: historyStore)
         }
         catch { logger.error("Failed to load clipboard history: \(error.localizedDescription)") }
     }
 
-    private func warmLoadedEmbeddingsIfNeeded() {
-        guard let sqliteStore = historyStore as? SQLiteHistoryStore else { return }
-        embeddingCache = sqliteStore.loadEmbeddings(limit: ClipboardEmbeddingPolicy.startupWarmLimit)
-        let candidates = ClipboardEmbeddingPolicy.startupWarmItems(from: items)
-        warmEmbeddings(for: candidates, store: sqliteStore)
-    }
-    
-    
     private func migrateOCRForExistingImages() {
         let candidateIDs = ClipboardHistoryMaintenance.ocrMigrationCandidateIDs(
             in: items,
@@ -1082,21 +913,11 @@ class ClipboardManager: ObservableObject {
         totalStoredCount = max(0, totalStoredCount - ids.count)
         SpotlightIndexService.shared.deindexItems(ids: ids)
         ocrQueue?.remove(ids: ids)
-        for id in ids {
-            embeddingCache.removeValue(forKey: id)
-            embeddingCacheOrder.removeAll { $0 == id }
-        }
-        let store = historyStore
-        let imageStore = imageManager.fileStore
-        let retainedNames = Set(items.lazy.compactMap(\.imageFileName))
-        Task.detached(priority: .utility) {
-            if var refs = try? store.allImageFileNames(excludingIDs: []) {
-                refs.formUnion(retainedNames)
-                imageStore.pruneOrphanedFiles(referencedFileNames: refs)
-            }
-        }
+        embeddings.remove(ids)
+        imageManager.pruneImages(keeping: items, history: historyStore)
+        noteHistoryMutation()
     }
-    
+
     private func loadSmartPasteEnabled() {
         if let v = prefs.loadSmartPasteEnabled() { smartPasteEnabled = v }
     }

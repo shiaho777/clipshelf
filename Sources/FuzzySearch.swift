@@ -1,17 +1,6 @@
 import Foundation
 
-struct FuzzyMatch {
-    let score: Int
-    let item: ClipboardItem
-}
-
 enum FuzzySearch {
-    private struct Candidate {
-        let item: ClipboardItem
-        let headLower: String
-        let headOriginal: String
-    }
-
     static func matchedIndices(query: String, in text: String) -> Set<Int>? {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
@@ -42,10 +31,6 @@ enum FuzzySearch {
             allIndices.formUnion(tokenIndices)
         }
         return allIndices
-    }
-
-    private static func subsequenceIndices(query: String, in textLower: String) -> Set<Int>? {
-        subsequenceIndices(query: query, textScalars: Array(textLower.unicodeScalars))
     }
 
     private static func subsequenceIndices(query: String, textScalars: [Unicode.Scalar]) -> Set<Int>? {
@@ -108,182 +93,77 @@ enum FuzzySearch {
         limit: Int? = nil,
         where predicate: ((ClipboardItem) -> Bool)? = nil
     ) -> [ClipboardItem] where S.Element == ClipboardItem {
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else {
-            var result: [ClipboardItem] = []
-            if let limit {
-                result.reserveCapacity(limit)
-                for item in items where predicate?(item) ?? true {
-                    result.append(item)
-                    if result.count == limit { break }
-                }
-                return result
-            }
-            for item in items where predicate?(item) ?? true {
-                result.append(item)
-            }
-            return result
+        var ranking = Ranking<ClipboardItem>(parsed: parseQuery(query.trimmingCharacters(in: .whitespacesAndNewlines)), limit: limit)
+        for item in items {
+            if Task.isCancelled || ranking.isComplete { break }
+            if predicate?(item) != false { ranking.consider(item, value: item) }
+        }
+        return ranking.results
+    }
+
+    struct Ranking<Value> {
+        private let parsed: ParsedQuery
+        private let scalars: [[Unicode.Scalar]]
+        private let limit: Int?
+        private var heap: ScoreHeap<Value>
+        private var matches = 0
+
+        init(parsed: ParsedQuery, limit: Int?) {
+            self.parsed = parsed
+            self.scalars = parsed.textTokens.map { Array($0.unicodeScalars) }
+            self.limit = limit
+            self.heap = ScoreHeap(limit: limit)
         }
 
-        let parsed = parseQuery(trimmed)
+        var results: [Value] { heap.sortedItems() }
 
-        let combinedPredicate: (ClipboardItem) -> Bool = { item in
-            if predicate?(item) == false {
-                return false
-            }
-            if let appFilter = parsed.appFilter,
-               item.sourceBundleID?.lowercased().contains(appFilter) != true {
-                return false
-            }
-            if let typeFilter = parsed.typeFilter, item.type != typeFilter {
-                return false
-            }
-            return true
+        var isComplete: Bool {
+            guard let limit else { return false }
+            return limit <= 0 || (!parsed.hasTextQuery && matches >= limit)
         }
 
-        guard parsed.hasTextQuery else {
-            var result: [ClipboardItem] = []
-            if let limit {
-                result.reserveCapacity(limit)
-                for item in items where combinedPredicate(item) {
-                    result.append(item)
-                    if result.count == limit { break }
-                }
-                return result
-            }
-            for item in items where combinedPredicate(item) {
-                result.append(item)
-            }
-            return result
-        }
-
-        let tokens = parsed.textTokens
-        guard !tokens.isEmpty else {
-            var result: [ClipboardItem] = []
-            if let limit {
-                result.reserveCapacity(limit)
-                for item in items where combinedPredicate(item) {
-                    result.append(item)
-                    if result.count == limit { break }
-                }
-                return result
-            }
-            for item in items where combinedPredicate(item) {
-                result.append(item)
-            }
-            return result
-        }
-        
-        let shortestToken = tokens.min(by: { $0.count < $1.count })!
-        let tokenScalars = tokens.map { Array($0.unicodeScalars) }
-        let shortestScalars = Array(shortestToken.unicodeScalars)
-
-        var candidates: [Candidate] = []
-        for item in items where combinedPredicate(item) {
-            let searchableText = item.type == .image
-                ? (item.ocrText ?? "")
-                : item.content
-            guard searchableText.count >= shortestToken.count else { continue }
-            let headOriginal = String(searchableText.prefix(256))
-            let headLower = asciiLowercased(headOriginal) ?? headOriginal.lowercased()
-            guard isSubsequenceScalars(shortestScalars, of: headLower) else { continue }
-            candidates.append(Candidate(item: item, headLower: headLower, headOriginal: headOriginal))
-        }
-
-        let matchLimit = limit.map { max($0, 1) }
-        var heap = ScoreHeap(limit: matchLimit)
-        for (offset, candidate) in candidates.enumerated() {
-            let textLower = candidate.headLower
-            let allTokensExact = tokens.allSatisfy { textLower.contains($0) }
+        mutating func consider(_ item: ClipboardItem, value: Value) {
+            if let type = parsed.typeFilter, item.type != type { return }
+            if let app = parsed.appFilter,
+               item.sourceBundleID?.lowercased().contains(app) != true,
+               item.sourceAppName?.lowercased().contains(app) != true { return }
             let score: Int
-            if allTokensExact {
-                score = 1000 + scoreExactMatch(tokens: tokens, in: textLower, original: candidate.headOriginal)
-            } else {
-                let textChars = Array(textLower.unicodeScalars)
-                let origChars = Array(candidate.headOriginal.unicodeScalars)
-                let bonus = boundaryBonusTable(textChars: textChars, origChars: origChars)
-                var totalScore = 0
-                var allMatch = true
-                for (tokenIndex, _) in tokens.enumerated() {
-                    if let tokenScore = subsequenceScorePrecomputed(queryScalars: tokenScalars[tokenIndex], textChars: textChars, bonus: bonus) {
-                        totalScore += tokenScore
-                    } else {
-                        allMatch = false
-                        break
-                    }
+            if parsed.hasTextQuery {
+                let original = item.type == .image ? (item.ocrText ?? "") : item.content
+                let lower = original.lowercased()
+                var total = 0
+                for token in scalars {
+                    guard let part = subsequenceScore(queryScalars: token, in: lower, original: original) else { return }
+                    total += part
                 }
-                guard allMatch else { continue }
-                score = totalScore
-            }
-            heap.push(score: score, offset: offset, item: candidate.item)
-        }
-        return heap.sortedItems()
-    }
-
-    private static func boundaryBonusTable(textChars: [Unicode.Scalar], origChars: [Unicode.Scalar]) -> [Int] {
-        var bonus = [Int](repeating: 0, count: textChars.count)
-        for index in textChars.indices {
-            if index == 0 {
-                bonus[index] = 15
-                continue
-            }
-            let prevCategory = textChars[index - 1].properties.generalCategory
-            let isLetterPrev = prevCategory == .lowercaseLetter
-                || prevCategory == .uppercaseLetter
-                || prevCategory == .titlecaseLetter
-                || prevCategory == .modifierLetter
-                || prevCategory == .otherLetter
-            if !isLetterPrev { bonus[index] += 15 }
-            if index < origChars.count,
-               origChars[index].properties.isUppercase,
-               origChars[index - 1].properties.isLowercase {
-                bonus[index] += 10
-            }
-        }
-        return bonus
-    }
-
-    private static func subsequenceScorePrecomputed(queryScalars queryChars: [Unicode.Scalar], textChars: [Unicode.Scalar], bonus: [Int]) -> Int? {
-        guard !queryChars.isEmpty else { return 0 }
-        guard textChars.count >= queryChars.count else { return nil }
-        var score = 0
-        var queryIndex = 0
-        var consecutiveMatches = 0
-        var lastMatchIndex = -2
-        for (textIndex, textChar) in textChars.enumerated() {
-            guard queryIndex < queryChars.count else { break }
-            if textChar == queryChars[queryIndex] {
-                if textIndex == lastMatchIndex + 1 {
-                    consecutiveMatches += 1
-                    score += consecutiveMatches * 5
+                if parsed.textTokens.allSatisfy({ lower.contains($0) }) {
+                    score = 1000 + scoreExactMatch(tokens: parsed.textTokens, in: lower, original: original)
                 } else {
-                    consecutiveMatches = 1
+                    score = min(999, total)
                 }
-                score += bonus[textIndex]
-                lastMatchIndex = textIndex
-                queryIndex += 1
+            } else {
+                score = 0
             }
+            heap.push(score: score, offset: matches, item: value)
+            matches += 1
         }
-        guard queryIndex == queryChars.count else { return nil }
-        score += max(0, 100 - textChars.count)
-        return score
     }
 
-    private struct ScoreHeap {
-        private var entries: [(score: Int, offset: Int, item: ClipboardItem)] = []
+    private struct ScoreHeap<Value> {
+        private var entries: [(score: Int, offset: Int, item: Value)] = []
         private let limit: Int?
 
         init(limit: Int?) {
             self.limit = limit
-            if let limit { entries.reserveCapacity(limit + 1) }
+            if let limit { entries.reserveCapacity(max(0, min(limit, 1024))) }
         }
 
-        private func worse(_ a: (score: Int, offset: Int, item: ClipboardItem), _ b: (score: Int, offset: Int, item: ClipboardItem)) -> Bool {
+        private func worse(_ a: (score: Int, offset: Int, item: Value), _ b: (score: Int, offset: Int, item: Value)) -> Bool {
             if a.score != b.score { return a.score < b.score }
             return a.offset > b.offset
         }
 
-        mutating func push(score: Int, offset: Int, item: ClipboardItem) {
+        mutating func push(score: Int, offset: Int, item: Value) {
             guard let limit else {
                 entries.append((score, offset, item))
                 return
@@ -325,7 +205,7 @@ enum FuzzySearch {
             }
         }
 
-        func sortedItems() -> [ClipboardItem] {
+        func sortedItems() -> [Value] {
             entries.sorted { a, b in
                 if a.score != b.score { return a.score > b.score }
                 return a.offset < b.offset
@@ -333,41 +213,6 @@ enum FuzzySearch {
         }
     }
 
-    private static func asciiLowercased(_ text: String) -> String? {
-        var bytes = Array(text.utf8)
-        for index in bytes.indices {
-            let byte = bytes[index]
-            if byte > 127 { return nil }
-            if byte >= 65 && byte <= 90 { bytes[index] = byte + 32 }
-        }
-        return String(decoding: bytes, as: UTF8.self)
-    }
-
-    private static func isSubsequenceScalars(_ query: [Unicode.Scalar], of text: String) -> Bool {
-        var queryIndex = 0
-        guard !query.isEmpty else { return true }
-        for scalar in text.unicodeScalars {
-            if scalar == query[queryIndex] {
-                queryIndex += 1
-                if queryIndex == query.count { return true }
-            }
-        }
-        return false
-    }
-    
-    private static func isSubsequence(_ query: String, of text: String) -> Bool {
-        var queryScalars = query.unicodeScalars.makeIterator()
-        var queryCurrent = queryScalars.next()
-        guard queryCurrent != nil else { return true }
-        for scalar in text.unicodeScalars {
-            if scalar == queryCurrent {
-                queryCurrent = queryScalars.next()
-                if queryCurrent == nil { return true }
-            }
-        }
-        return queryCurrent == nil
-    }
-    
     private static func scoreExactMatch(tokens: [String], in textLower: String, original: String) -> Int {
         var score = 0
         for token in tokens {
@@ -378,7 +223,7 @@ enum FuzzySearch {
                 score += 20
             }
         }
-        score += max(0, 200 - textLower.count)
+        score += max(0, 200 - textLower.prefix(200).count)
         return score
     }
     
@@ -387,58 +232,38 @@ enum FuzzySearch {
     }
 
     static func subsequenceScore(queryScalars queryChars: [Unicode.Scalar], in textLower: String, original: String) -> Int? {
-        let textChars = Array(textLower.unicodeScalars)
-        let origChars = Array(original.unicodeScalars)
-
         guard !queryChars.isEmpty else { return 0 }
-        guard textChars.count >= queryChars.count else { return nil }
-
         var score = 0
         var queryIndex = 0
-        var consecutiveMatches = 0
-        var lastMatchIndex = -2
-
-        for (textIndex, textChar) in textChars.enumerated() {
-            guard queryIndex < queryChars.count else { break }
-
-            if textChar == queryChars[queryIndex] {
-                if textIndex == lastMatchIndex + 1 {
-                    consecutiveMatches += 1
-                    score += consecutiveMatches * 5
-                } else {
-                    consecutiveMatches = 1
-                }
-
-                if textIndex == 0 {
-                    score += 15
-                } else {
-                    let prev = textChars[textIndex - 1]
-                    let prevCategory = prev.properties.generalCategory
-                    let isLetterPrev = prevCategory == .lowercaseLetter
-                        || prevCategory == .uppercaseLetter
-                        || prevCategory == .titlecaseLetter
-                        || prevCategory == .modifierLetter
-                        || prevCategory == .otherLetter
-                    if !isLetterPrev {
-                        score += 15
-                    }
-                }
-
-                if textIndex > 0, textIndex < origChars.count {
-                    if origChars[textIndex].properties.isUppercase && origChars[textIndex - 1].properties.isLowercase {
-                        score += 10
-                    }
-                }
-
-                lastMatchIndex = textIndex
-                queryIndex += 1
+        var run = 0
+        var previous: Unicode.Scalar?
+        var originalIndex = original.unicodeScalars.startIndex
+        var previousOriginal: Unicode.Scalar?
+        for scalar in textLower.unicodeScalars {
+            let currentOriginal: Unicode.Scalar?
+            if originalIndex < original.unicodeScalars.endIndex {
+                currentOriginal = original.unicodeScalars[originalIndex]
+                original.unicodeScalars.formIndex(after: &originalIndex)
+            } else {
+                currentOriginal = nil
             }
+            if scalar == queryChars[queryIndex] {
+                run += 1
+                if run > 1 { score += run * 5 }
+                if previous?.properties.isAlphabetic != true { score += 15 }
+                if currentOriginal?.properties.isUppercase == true, previousOriginal?.properties.isLowercase == true {
+                    score += 10
+                }
+                queryIndex += 1
+                if queryIndex == queryChars.count {
+                    return score + 100 - textLower.unicodeScalars.prefix(100).count
+                }
+            } else {
+                run = 0
+            }
+            previous = scalar
+            previousOriginal = currentOriginal
         }
-
-        guard queryIndex == queryChars.count else { return nil }
-
-        score += max(0, 100 - textChars.count)
-
-        return score
+        return nil
     }
 }
