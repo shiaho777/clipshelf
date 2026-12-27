@@ -576,7 +576,7 @@ struct ClipboardItemRow: View {
         if item.isPinned { extras.append(lang.l("a11y.pinned")) }
         if item.isSensitive { extras.append(lang.l("a11y.sensitive")) }
         let suffix = extras.isEmpty ? "" : ", " + extras.joined(separator: ", ")
-        let content = item.type == .image ? (item.ocrText ?? lang.l("item.image")) : item.displayText
+        let content = item.type == .image ? (item.recognizedText ?? lang.l("item.image")) : item.displayText
         return "\(typeDesc)\(suffix): \(content)"
     }
 

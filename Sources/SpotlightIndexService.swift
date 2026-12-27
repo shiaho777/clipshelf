@@ -36,7 +36,10 @@ final class SpotlightIndexService {
 
     func indexItem(_ item: ClipboardItem) {
         guard !item.isSensitive else { return }
-        pendingItems[item.id] = item
+        var entry = item
+        entry.rtfData = nil
+        entry.imageData = nil
+        pendingItems[item.id] = entry
         pendingWork?.cancel()
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }

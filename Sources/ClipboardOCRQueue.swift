@@ -27,7 +27,7 @@ final class ClipboardOCRQueue {
     }
 
     func enqueue(_ id: UUID) {
-        guard pendingIDSet.insert(id).inserted else { return }
+        guard currentOCRItem != id, pendingIDSet.insert(id).inserted else { return }
         pendingIDs.append(id)
         let queuedCount = pendingIDs.count - headIndex
         if queuedCount > maxPendingItems {
@@ -70,7 +70,7 @@ final class ClipboardOCRQueue {
             }
             isProcessing = true
             currentOCRItem = id
-            DispatchQueue.main.asyncAfter(deadline: .now() + 30) { [weak self] in
+            DispatchQueue.main.asyncAfter(deadline: .now() + OCRWorker.timeout + 5) { [weak self] in
                 guard let self, self.currentOCRItem == id, self.isProcessing else { return }
                 self.isProcessing = false
                 self.currentOCRItem = nil

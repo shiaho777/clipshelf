@@ -77,6 +77,23 @@ final class ClipboardMonitorTests: XCTestCase {
         XCTAssertEqual(captureCount, 1, "Duplicate text within threshold should be ignored")
     }
 
+    func testDeduplicationExpiresAndCapturesEditsToLargeText() {
+        let start = Date()
+        let source = String(repeating: "clipboard", count: 16_384)
+        for (index, text) in [source, source + "!", source, "clip"].enumerated() {
+            testPasteboard.clearContents()
+            testPasteboard.setString(text, forType: .string)
+            XCTAssertEqual(monitor.checkClipboard(now: start.addingTimeInterval(Double(index) / 10)), .captured)
+        }
+        testPasteboard.clearContents()
+        testPasteboard.setString("clip", forType: .string)
+        XCTAssertEqual(monitor.checkClipboard(now: start.addingTimeInterval(3)), .ignored)
+        XCTAssertEqual(monitor.checkClipboard(now: start.addingTimeInterval(4)), .noChange)
+        testPasteboard.clearContents()
+        testPasteboard.setString("clip", forType: .string)
+        XCTAssertEqual(monitor.checkClipboard(now: start.addingTimeInterval(4)), .captured)
+    }
+
     func testAcknowledgeChangeCountPreventsCapture() {
         testPasteboard.clearContents()
         testPasteboard.setString("acknowledged", forType: .string)

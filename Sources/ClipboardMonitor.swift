@@ -50,8 +50,7 @@ final class ClipboardMonitor {
     private var timer: Timer?
     private var lastChangeCount: Int = 0
     private let pasteboard: NSPasteboard
-    private var lastContent: String = ""
-    private var lastAddTime: Date = .distantPast
+    private var recentCopy: (text: String, timestamp: Date)?
     private var monitorInterval: TimeInterval = Cadence.normal
     private var unchangedPollCount = 0
     private let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "ClipShelf", category: "Monitor")
@@ -86,6 +85,7 @@ final class ClipboardMonitor {
     }
 
     func stop() {
+        recentCopy = nil
         timer?.invalidate()
         timer = nil
         if let obs = appActivationObserver {
@@ -161,10 +161,20 @@ final class ClipboardMonitor {
         currentAppName = frontApp.localizedName
     }
 
+    private func acceptText(_ text: String, at timestamp: Date) -> Bool {
+        guard recentCopy?.text != text else { return false }
+        recentCopy = (text, timestamp)
+        return true
+    }
+
     @discardableResult
-    func checkClipboard() -> CheckOutcome {
-        guard pasteboard.changeCount != lastChangeCount else { return .noChange }
-        lastChangeCount = pasteboard.changeCount
+    func checkClipboard(now: Date = Date()) -> CheckOutcome {
+        if let recentCopy, now.timeIntervalSince(recentCopy.timestamp) >= 3 {
+            self.recentCopy = nil
+        }
+        let changeCount = pasteboard.changeCount
+        guard changeCount != lastChangeCount else { return .noChange }
+        lastChangeCount = changeCount
         if suppressionsRemaining > 0 {
             suppressionsRemaining = 0
             return .ignored
@@ -196,10 +206,7 @@ final class ClipboardMonitor {
                 ?? (try? NSAttributedString(rtf: rtfData, documentAttributes: nil))?.string
                 ?? ""
             if !plainText.isEmpty {
-                let now = Date()
-                if plainText == lastContent && now.timeIntervalSince(lastAddTime) < 3 { return .ignored }
-                lastContent = plainText
-                lastAddTime = now
+                guard acceptText(plainText, at: now) else { return .ignored }
                 onCapture?(CapturedContent(kind: .richText(content: plainText, rtfData: rtfData), sourceBundleID: bundleID, sourceAppName: appName))
                 return .captured
             }
@@ -207,28 +214,7 @@ final class ClipboardMonitor {
 
         if types.contains(.string),
            let string = pasteboard.string(forType: .string), !string.isEmpty {
-            let now = Date()
-            let interval = now.timeIntervalSince(lastAddTime)
-            if string == lastContent && interval < 3 { return .ignored }
-            if !lastContent.isEmpty && interval < 3 {
-                if lastContent.contains(string) || string.hasPrefix(lastContent) || lastContent.hasPrefix(string) {
-                    if string.count > lastContent.count {
-                        lastContent = string
-                        lastAddTime = now
-                        onCapture?(CapturedContent(kind: .text(content: string), sourceBundleID: bundleID, sourceAppName: appName))
-                        return .captured
-                    } else if string.count < lastContent.count {
-                        lastContent = string
-                        lastAddTime = now
-                        onCapture?(CapturedContent(kind: .text(content: string), sourceBundleID: bundleID, sourceAppName: appName))
-                        return .captured
-                    } else {
-                        return .ignored
-                    }
-                }
-            }
-            lastContent = string
-            lastAddTime = now
+            guard acceptText(string, at: now) else { return .ignored }
             onCapture?(CapturedContent(kind: .text(content: string), sourceBundleID: bundleID, sourceAppName: appName))
             return .captured
         }
@@ -238,10 +224,7 @@ final class ClipboardMonitor {
             let filePaths = urls.filter { $0.isFileURL }.map(\.path)
             if !filePaths.isEmpty {
                 let content = filePaths.joined(separator: "\n")
-                let now = Date()
-                if content == lastContent && now.timeIntervalSince(lastAddTime) < 3 { return .ignored }
-                lastContent = content
-                lastAddTime = now
+                guard acceptText(content, at: now) else { return .ignored }
                 let isScreenshot = filePaths.contains { Self.isScreenshotPath($0) }
                 onCapture?(CapturedContent(kind: .fileURL(paths: filePaths), sourceBundleID: bundleID, sourceAppName: appName, isScreenshot: isScreenshot))
                 return .captured
@@ -249,8 +232,7 @@ final class ClipboardMonitor {
         }
 
         if let capturedImage = captureImageData() {
-            lastContent = ""
-            lastAddTime = .distantPast
+            recentCopy = nil
             let isScreenshot = Self.hasScreenshotMetadata(pasteboard: pasteboard)
             onCapture?(CapturedContent(kind: capturedImage, sourceBundleID: bundleID, sourceAppName: appName, isScreenshot: isScreenshot))
             return .captured

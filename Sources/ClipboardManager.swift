@@ -483,6 +483,7 @@ class ClipboardManager: ObservableObject {
             guard !missing.isEmpty else { return }
             items = ClipboardHistoryOrdering.mergeMissingByPinAndTimestamp(existing: items, missing: missing)
             rebuildItemIndexes()
+            recomputePinnedCount()
         } catch {
             logger.error("Failed to expand hot window: \(error.localizedDescription)")
         }
@@ -518,7 +519,7 @@ class ClipboardManager: ObservableObject {
         if scheduleEmbedding {
             embeddings.schedule(item, in: historyStore)
         }
-        trimToLimit()
+        trimToLimit(afterInsertion: true)
         persistItemIncrementally(item)
         if enqueueOCR {
             self.enqueueOCR(for: item.id)
@@ -825,7 +826,7 @@ class ClipboardManager: ObservableObject {
         persistence.scheduleUsageSnapshot(items)
     }
     
-    private func trimToLimit() {
+    private func trimToLimit(afterInsertion: Bool = false) {
         if maxHistoryCount > 0 {
             if let trimmed = ClipboardHistoryOrdering.trimUnpinnedInMemory(
                 items,
@@ -839,9 +840,23 @@ class ClipboardManager: ObservableObject {
                 persistDeletedIDsIncrementally(removedIDs)
                 recomputePinnedCount()
             }
-            scheduleColdTrim()
+            if !afterInsertion || totalStoredCount >= maxHistoryCount { scheduleColdTrim() }
         }
-        enforceHotWindowInMemory()
+        guard afterInsertion else {
+            enforceHotWindowInMemory()
+            return
+        }
+        let capacity = max(hotWindowCount, cachedPinnedCount)
+        guard items.count > capacity else { return }
+        guard items.count == capacity + 1, let last = items.last, !last.isPinned else {
+            enforceHotWindowInMemory()
+            return
+        }
+        items.removeLast()
+        let evicted: Set<UUID> = [last.id]
+        removeIDsFromIndexes(evicted)
+        embeddings.remove(evicted)
+        ocrQueue.remove(ids: evicted)
     }
 
     private func scheduleColdTrim() {

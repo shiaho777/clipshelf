@@ -165,7 +165,7 @@ struct MenuBarView: View {
         guard !selectedItems.isEmpty else { return }
         withSelectionUnlocked(selectedItems) { [self] in
             let merged = selectedItems.map { item -> String in
-                if item.type == .image { return item.ocrText ?? "[Image]" }
+                if item.type == .image { return item.recognizedText ?? "[Image]" }
                 return item.content
             }.joined(separator: "\n")
             let sensitive = selectedItems.contains(where: \.isSensitive)

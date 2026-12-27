@@ -43,6 +43,16 @@ final class SnippetTests: XCTestCase {
         XCTAssertEqual(final, initial)
     }
 
+    func testKeyMonitoringRequiresANonemptyShortcut() {
+        let plain = Snippet(title: "Example", content: "body")
+        var expandable = plain
+        expandable.shortcut = ""
+        XCTAssertFalse(SnippetExpansionMonitor.hasShortcut([]))
+        XCTAssertFalse(SnippetExpansionMonitor.hasShortcut([plain, expandable]))
+        expandable.shortcut = "/example"
+        XCTAssertTrue(SnippetExpansionMonitor.hasShortcut([plain, expandable]))
+    }
+
     func testAddSnippet() {
         let (mgr, store) = makeManager()
         let s = Snippet(title: "Email", content: "hello@example.com")

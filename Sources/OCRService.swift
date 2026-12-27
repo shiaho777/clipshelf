@@ -1,5 +1,4 @@
 import Foundation
-import Vision
 import os
 
 protocol OCRServiceProtocol {
@@ -8,47 +7,29 @@ protocol OCRServiceProtocol {
 
 final class VisionOCRService: OCRServiceProtocol {
     static let shared = VisionOCRService()
-    private let queue = DispatchQueue(label: "OCRService", qos: .utility)
+    private let queue = DispatchQueue(label: "OCRService", qos: .utility, autoreleaseFrequency: .workItem)
     private let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "ClipShelf", category: "OCR")
+    private var worker: OCRWorker?
+    private var idleShutdown: DispatchWorkItem?
 
     func recognizeText(in imageData: Data, completion: @escaping (String?) -> Void) {
-        queue.async { [logger] in
-            guard let cgImage = Self.createCGImage(from: imageData) else {
-                logger.debug("Failed to create CGImage for OCR")
-                DispatchQueue.main.async { completion(nil) }
-                return
-            }
-
-            let request = VNRecognizeTextRequest { request, error in
-                if let error {
-                    logger.error("OCR failed: \(error.localizedDescription)")
-                    DispatchQueue.main.async { completion(nil) }
-                    return
-                }
-                let candidates = (request.results as? [VNRecognizedTextObservation])?
-                    .compactMap { $0.topCandidates(1).first }
-                    .map { (string: $0.string, confidence: $0.confidence) } ?? []
-                DispatchQueue.main.async {
-                    completion(OCRCandidateFilter.joinedText(from: candidates))
-                }
-            }
-            request.recognitionLevel = .accurate
-            request.recognitionLanguages = ["en", "zh-Hans", "zh-Hant"]
-            request.usesLanguageCorrection = true
-
-            let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
+        queue.async { [self] in
+            idleShutdown?.cancel()
+            let text: String?
             do {
-                try handler.perform([request])
+                let active = try worker ?? OCRWorker()
+                worker = active
+                text = try active.recognize(imageData)
+                let shutdown = DispatchWorkItem { [weak self] in self?.worker = nil }
+                idleShutdown = shutdown
+                queue.asyncAfter(deadline: .now() + 1.5, execute: shutdown)
             } catch {
-                logger.error("VNImageRequestHandler failed: \(error.localizedDescription)")
-                DispatchQueue.main.async { completion(nil) }
+                worker = nil
+                text = nil
+                logger.error("OCR worker failed: \(error.localizedDescription)")
             }
+            DispatchQueue.main.async { completion(text) }
         }
-    }
-
-    private static func createCGImage(from data: Data) -> CGImage? {
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
-        return CGImageSourceCreateImageAtIndex(source, 0, nil)
     }
 }
 

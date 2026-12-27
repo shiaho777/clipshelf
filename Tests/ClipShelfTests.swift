@@ -55,6 +55,35 @@ final class ClipboardManagerTests: XCTestCase {
         XCTAssertEqual(mgr.items.first?.type, .text)
     }
 
+    func testIncrementalHotWindowKeepsPinsAndColdRowsAndUpdatesLookups() throws {
+        let now = Date()
+        let pinned = ClipboardItem(content: "pin", isPinned: true)
+        let seed = (1...499).map { ClipboardItem(content: "old-\($0)", timestamp: now.addingTimeInterval(-Double($0))) }
+        historyStore.seed([pinned] + seed)
+        prefsStore.hotWindowCount = 500
+        let mgr = makeManager()
+        let recent = mgr.addTextItem(content: "recent")
+        XCTAssertNil(mgr.item(byID: seed[498].id))
+        XCTAssertEqual(mgr.items[0].id, pinned.id)
+        XCTAssertEqual(mgr.items[1].id, recent.id)
+        mgr.copyToClipboard(recent)
+        mgr.addTextItem(content: "later")
+        XCTAssertEqual(mgr.item(byID: recent.id)?.useCount, 1)
+        let replacement = mgr.addTextItem(content: "old-499")
+        let duplicate = mgr.addTextItem(content: "later")
+        let newPin = mgr.addTextItem(content: "new pin", autoPin: true)
+        XCTAssertEqual(mgr.items.count, 500)
+        XCTAssertEqual(mgr.items.prefix(2).map(\.id), [newPin.id, pinned.id])
+        XCTAssertEqual(mgr.items.filter { $0.content == "later" }.map(\.id), [duplicate.id])
+        XCTAssertEqual(mgr.items.first { $0.content == "old-499" }?.id, replacement.id)
+        mgr.deleteItem(seed[10])
+        mgr.flushPendingWrites()
+        XCTAssertNil(try historyStore.loadItem(id: seed[10].id))
+        XCTAssertEqual(try historyStore.loadItem(id: seed[498].id)?.content, "old-499")
+        XCTAssertEqual(try historyStore.loadItem(id: recent.id)?.useCount, 1)
+        XCTAssertEqual(try historyStore.itemCount(), 503)
+    }
+
     func testAddTextItemDedup() {
         let mgr = makeManager()
         mgr.addTextItem(content: "hello")
@@ -167,6 +196,24 @@ final class ClipboardManagerTests: XCTestCase {
         mgr.addImageItem(imageData: data)
         mgr.addImageItem(imageData: data)
         XCTAssertEqual(mgr.items.count, 1, "Same image hash should be deduplicated")
+    }
+
+    func testOCRRecordsEmptySuccessAndRetriesFailures() async throws {
+        ocrService.holdCompletions = true
+        let mgr = makeManager()
+        let empty = mgr.addImageItem(imageData: Data(repeating: 5, count: 8))
+        let failed = mgr.addImageItem(imageData: Data(repeating: 7, count: 8))
+        await waitForOCRCompletions(1)
+        ocrService.resultToReturn = ""
+        ocrService.completeNext()
+        await waitForOCRCompletions(1)
+        ocrService.resultToReturn = nil
+        ocrService.completeNext()
+        mgr.flushPendingWrites()
+        XCTAssertNil(mgr.item(byID: empty.id)?.recognizedText)
+        let saved = try historyStore.loadItems()
+        XCTAssertEqual(saved.first { $0.id == empty.id }?.ocrText, "")
+        XCTAssertEqual(ClipboardHistoryMaintenance.ocrMigrationCandidateIDs(in: saved, limit: 24), [failed.id])
     }
 
     func testOCRQueueDepthIsBoundedForImageBursts() {

@@ -22,6 +22,7 @@ enum ClipboardHistoryOrdering {
     }
 
     static func enforceHotWindow(_ items: [ClipboardItem], hotWindowCount: Int) -> [ClipboardItem]? {
+        guard items.count > hotWindowCount else { return nil }
         let parts = partitionPinned(items)
         let keepUnpinned = max(0, hotWindowCount - parts.pinned.count)
         guard parts.unpinned.count > keepUnpinned else { return nil }

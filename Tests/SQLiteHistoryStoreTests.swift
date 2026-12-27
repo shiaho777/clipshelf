@@ -18,6 +18,16 @@ final class SQLiteHistoryStoreTests: XCTestCase {
         super.tearDown()
     }
 
+    func testEmptyOCRResultSurvivesReopenWithoutSchedulingMoreWork() throws {
+        let empty = ClipboardItem(type: .image, imageFileName: "empty.png", ocrText: "")
+        let pending = ClipboardItem(type: .image, imageFileName: "pending.png")
+        try store.saveItems([empty, pending])
+        let reopened = SQLiteHistoryStore(storageDirectory: tempDir)
+        let rows = try reopened.loadItems()
+        XCTAssertEqual(rows.first { $0.id == empty.id }?.ocrText, "")
+        XCTAssertEqual(ClipboardHistoryMaintenance.ocrMigrationCandidateIDs(in: rows, limit: 24), [pending.id])
+    }
+
     func testEmptyLoad() throws {
         let items = try store.loadItems()
         XCTAssertTrue(items.isEmpty)

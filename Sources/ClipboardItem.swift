@@ -49,6 +49,10 @@ struct ClipboardItem: Identifiable, Codable, Equatable {
     var imageHash: String?
     var imageFileName: String?
     var ocrText: String?
+    var recognizedText: String? {
+        guard let ocrText, !ocrText.isEmpty else { return nil }
+        return ocrText
+    }
     var sourceBundleID: String?
     var sourceAppName: String?
     var isSensitive: Bool

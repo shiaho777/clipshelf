@@ -3,6 +3,26 @@ import XCTest
 
 final class OCRCandidateFilterTests: XCTestCase {
 
+    func testWorkerMessagesKeepFrameBoundariesAndEmptySuccess() throws {
+        let pipe = Pipe()
+        let utf8 = Data("剪贴板 sample".utf8)
+        try OCRMessage.write(utf8, to: pipe.fileHandleForWriting)
+        try OCRMessage.write(Data(), to: pipe.fileHandleForWriting)
+        try pipe.fileHandleForWriting.close()
+        XCTAssertEqual(try OCRMessage.read(from: pipe.fileHandleForReading, limit: 1024), utf8)
+        XCTAssertEqual(try OCRMessage.read(from: pipe.fileHandleForReading, limit: 1024), Data())
+        XCTAssertThrowsError(try OCRMessage.read(from: pipe.fileHandleForReading, limit: 1024))
+    }
+
+    func testWorkerMessagesRejectTruncationAndExcessiveSizes() throws {
+        for invalid in [Data([0, 0, 0]), Data([0, 0, 0, 3, 1]), Data([255, 255, 255, 255])] {
+            let pipe = Pipe()
+            try pipe.fileHandleForWriting.write(contentsOf: invalid)
+            try pipe.fileHandleForWriting.close()
+            XCTAssertThrowsError(try OCRMessage.read(from: pipe.fileHandleForReading, limit: 256))
+        }
+    }
+
     func testLowConfidenceObservationsAreDropped() {
         let candidates = [
             (string: "place is a shelter", confidence: Float(0.95)),

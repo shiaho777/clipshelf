@@ -117,20 +117,14 @@ final class ClipboardPersistenceCoordinator {
     }
 
     func flushAll(items: [ClipboardItem]) {
-        let group = DispatchGroup()
         pendingUseCountFlushWork?.cancel()
         flushUseCounts()
-        group.enter()
-        incrementalQueue.async { group.leave() }
-        group.wait()
+        waitForIncrementalIdle()
         usageSnapshotScheduler.cancel()
         snapshotScheduler.flush(items)
     }
 
     func waitForIncrementalIdle() {
-        let group = DispatchGroup()
-        group.enter()
-        incrementalQueue.async { group.leave() }
-        group.wait()
+        incrementalQueue.sync {}
     }
 }

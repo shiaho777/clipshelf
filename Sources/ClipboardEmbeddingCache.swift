@@ -20,8 +20,11 @@ final class ClipboardEmbeddingCache {
 
     func remove(_ ids: Set<UUID>) {
         guard !ids.isEmpty else { return }
-        for id in ids { vectors.removeValue(forKey: id) }
-        order.removeAll { ids.contains($0) }
+        var changed = false
+        for id in ids {
+            if vectors.removeValue(forKey: id) != nil { changed = true }
+        }
+        if changed { order.removeAll { ids.contains($0) } }
     }
 
     private func request(_ items: [ClipboardItem], store: SQLiteHistoryStore) {

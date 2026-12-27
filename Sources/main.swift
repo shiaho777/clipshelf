@@ -81,10 +81,29 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if UserDefaults.standard.object(forKey: "snippetExpansionEnabled") == nil {
             UserDefaults.standard.set(true, forKey: "snippetExpansionEnabled")
         }
-        if UserDefaults.standard.bool(forKey: "snippetExpansionEnabled") {
-            snippetExpansionMonitor = SnippetExpansionMonitor(snippetManager: snippetManager)
-            snippetExpansionMonitor?.start()
-        }
+        let expansionEnabled = NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
+            .map { _ in UserDefaults.standard.bool(forKey: "snippetExpansionEnabled") }
+            .prepend(UserDefaults.standard.bool(forKey: "snippetExpansionEnabled"))
+            .removeDuplicates()
+        snippetManager.$snippets
+            .map(SnippetExpansionMonitor.hasShortcut)
+            .removeDuplicates()
+            .combineLatest(expansionEnabled)
+            .map { $0 && $1 }
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] needed in
+                guard let self else { return }
+                if needed {
+                    let monitor = SnippetExpansionMonitor(snippetManager: self.snippetManager)
+                    self.snippetExpansionMonitor = monitor
+                    monitor.start()
+                } else {
+                    self.snippetExpansionMonitor?.stop()
+                    self.snippetExpansionMonitor = nil
+                }
+            }
+            .store(in: &cancellables)
 
         queueObserver = NotificationCenter.default.addObserver(
             forName: .init("PasteQueueChanged"), object: nil, queue: .main
@@ -131,6 +150,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
     
+    func applicationDidBecomeActive(_ notification: Notification) {
+        guard let monitor = snippetExpansionMonitor, !monitor.isActive, AXIsProcessTrusted() else { return }
+        monitor.start()
+    }
+
     private func makePanel() -> FloatingPanel {
         let savedSize = loadPanelSize()
         let panel = FloatingPanel(
@@ -559,6 +583,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         UserDefaults.standard.set(size.width, forKey: "panelWidth")
         UserDefaults.standard.set(size.height, forKey: "panelHeight")
     }
+}
+
+if CommandLine.arguments.count == 2, CommandLine.arguments[1] == OCRWorker.argument {
+    OCRWorker.run()
+    exit(0)
 }
 
 let app = NSApplication.shared

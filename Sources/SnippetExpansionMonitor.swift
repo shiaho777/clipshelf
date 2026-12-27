@@ -30,6 +30,10 @@ final class SnippetExpansionMonitor {
         }
     }
 
+    nonisolated static func hasShortcut(_ snippets: [Snippet]) -> Bool {
+        snippets.contains { $0.shortcut?.isEmpty == false }
+    }
+
     func start() {
         guard eventTap == nil else { return }
 
