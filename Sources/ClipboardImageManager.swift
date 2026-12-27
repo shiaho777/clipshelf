@@ -120,16 +120,14 @@ final class ClipboardImageManager {
         }
     }
 
-    func imageDataForOCR(for item: ClipboardItem) async -> Data? {
-        if let inlineData = item.imageData { return inlineData }
-        guard let fileName = item.imageFileName else { return nil }
+    func ocrInput(for item: ClipboardItem) -> OCRInput? {
+        if let data = item.imageData { return .data(data) }
+        guard let name = item.imageFileName else { return nil }
         if imageStore is FileClipboardImageStore {
-            let url = imageStore.fileURL(for: fileName)
-            return await Task.detached(priority: .utility) {
-                try? Data(contentsOf: url, options: [.mappedIfSafe])
-            }.value
+            guard OCRMessage.isValidFileName(name) else { return nil }
+            return .file(imageStore.fileURL(for: name))
         }
-        return imageData(for: item)
+        return imageData(for: item).map(OCRInput.data)
     }
 
     func imageFileURL(for item: ClipboardItem) -> URL? {
@@ -249,8 +247,8 @@ final class ClipboardImageManager {
         }
     }
 
-    func recognizeText(in imageData: Data, completion: @escaping (String?) -> Void) {
-        ocrService.recognizeText(in: imageData, completion: completion)
+    func recognizeText(in input: OCRInput, completion: @escaping (String?) -> Void) {
+        ocrService.recognizeText(in: input, completion: completion)
     }
 
     func recognizeText(in imageData: Data) async -> String? {

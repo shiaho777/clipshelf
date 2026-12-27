@@ -78,8 +78,7 @@ final class ClipboardOCRQueue {
             }
             Task { [weak self] in
                 guard let self else { return }
-                let data = await self.imageManager.imageDataForOCR(for: item)
-                guard let data else {
+                guard let input = self.imageManager.ocrInput(for: item) else {
                     if self.currentOCRItem == id {
                         self.isProcessing = false
                         self.currentOCRItem = nil
@@ -87,7 +86,7 @@ final class ClipboardOCRQueue {
                     self.processNext()
                     return
                 }
-                self.imageManager.recognizeText(in: data) { [weak self] ocrText in
+                self.imageManager.recognizeText(in: input) { [weak self] ocrText in
                     guard let self else { return }
                     if self.currentOCRItem == id {
                         self.isProcessing = false

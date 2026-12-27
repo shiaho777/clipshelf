@@ -15,7 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 - ClipShelf listens for keystrokes only when snippet expansion is enabled and a shortcut exists. Clipboard deduplication releases its text after the comparison window and skips substring scans.
-- OCR runs in a local helper that exits between bursts. It receives images through a private pipe and keeps the same recognition languages and accuracy settings.
+- OCR runs in a local helper that exits between bursts. It maps saved images read-only, receives inline images in one buffer and uses a memory-efficient allocator configuration. Recognition languages, original pixels, accuracy settings and text correction are unchanged.
 - Adding a clip to a full recent history updates individual index entries. The database is only checked for excess rows when a copy could reach the history limit.
 - The history panel is created on demand. Closing it releases the view and its image caches. Thumbnail generation no longer caches original images, and SQLite tracks changes without keeping a second copy of historical text and attachments.
 - Search ranks results across memory and SQLite on a background task, cancels superseded queries and loads full records in batches.

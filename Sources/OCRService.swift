@@ -1,8 +1,18 @@
 import Foundation
 import os
 
+enum OCRInput: Sendable, Equatable {
+    case data(Data)
+    case file(URL)
+
+    var directory: URL? {
+        guard case .file(let url) = self else { return nil }
+        return url.deletingLastPathComponent()
+    }
+}
+
 protocol OCRServiceProtocol {
-    func recognizeText(in imageData: Data, completion: @escaping (String?) -> Void)
+    func recognizeText(in input: OCRInput, completion: @escaping (String?) -> Void)
 }
 
 final class VisionOCRService: OCRServiceProtocol {
@@ -12,14 +22,17 @@ final class VisionOCRService: OCRServiceProtocol {
     private var worker: OCRWorker?
     private var idleShutdown: DispatchWorkItem?
 
-    func recognizeText(in imageData: Data, completion: @escaping (String?) -> Void) {
+    func recognizeText(in input: OCRInput, completion: @escaping (String?) -> Void) {
         queue.async { [self] in
             idleShutdown?.cancel()
             let text: String?
             do {
-                let active = try worker ?? OCRWorker()
+                if let directory = input.directory, worker?.directory != directory {
+                    worker = nil
+                }
+                let active = try worker ?? OCRWorker(directory: input.directory)
                 worker = active
-                text = try active.recognize(imageData)
+                text = try active.recognize(input)
                 let shutdown = DispatchWorkItem { [weak self] in self?.worker = nil }
                 idleShutdown = shutdown
                 queue.asyncAfter(deadline: .now() + 1.5, execute: shutdown)
@@ -49,7 +62,7 @@ enum OCRCandidateFilter {
 extension OCRServiceProtocol {
     func recognizeText(in imageData: Data) async -> String? {
         await withCheckedContinuation { continuation in
-            recognizeText(in: imageData) { result in
+            recognizeText(in: .data(imageData)) { result in
                 continuation.resume(returning: result)
             }
         }

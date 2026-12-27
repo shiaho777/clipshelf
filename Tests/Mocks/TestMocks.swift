@@ -270,7 +270,7 @@ final class InMemoryOCRService: OCRServiceProtocol {
     var holdCompletions = false
     private(set) var completions: [(String?) -> Void] = []
 
-    func recognizeText(in imageData: Data, completion: @escaping (String?) -> Void) {
+    func recognizeText(in input: OCRInput, completion: @escaping (String?) -> Void) {
         if holdCompletions {
             completions.append(completion)
             return
