@@ -11,6 +11,13 @@ enum ClipboardSearchService {
         let deletedIDs: Set<UUID>
         let store: ClipboardHistoryStore
         var pendingUseCounts: [UUID: Int] = [:]
+        private(set) var deferRichText = false
+
+        func forPanel() -> Snapshot {
+            var snapshot = self
+            snapshot.deferRichText = true
+            return snapshot
+        }
 
         func applyingPendingCount(to item: ClipboardItem) -> ClipboardItem {
             guard let count = pendingUseCounts[item.id], count > item.useCount else { return item }
@@ -21,12 +28,25 @@ enum ClipboardSearchService {
 
         func resolve(_ ids: [UUID], limit: Int?, matching predicate: (ClipboardItem) -> Bool) -> [ClipboardItem] {
             var results: [ClipboardItem] = []
+            var reader: SQLiteHistoryStore.PanelReader?
             let batchSize = 256
             for offset in stride(from: 0, to: ids.count, by: batchSize) {
                 if Task.isCancelled { break }
                 let batch = ids[offset..<min(offset + batchSize, ids.count)]
                 let missing = batch.filter { itemByID[$0] == nil && !deletedIDs.contains($0) }
-                let loaded = missing.isEmpty ? [:] : (try? store.loadItems(ids: missing)) ?? [:]
+                let loaded: [UUID: ClipboardItem]
+                if missing.isEmpty {
+                    loaded = [:]
+                } else if deferRichText, let sqlite = store as? SQLiteHistoryStore {
+                    do {
+                        if reader == nil { reader = try SQLiteHistoryStore.PanelReader(store: sqlite) }
+                        loaded = try reader?.load(missing, store: sqlite) ?? [:]
+                    } catch {
+                        loaded = (try? store.loadItems(ids: missing)) ?? [:]
+                    }
+                } else {
+                    loaded = (try? store.loadItems(ids: missing)) ?? [:]
+                }
                 for id in batch {
                     guard let candidate = itemByID[id] ?? loaded[id] else { continue }
                     let item = applyingPendingCount(to: candidate)

@@ -1,4 +1,5 @@
 import AppKit
+import SQLite3
 import XCTest
 @testable import ClipShelf
 
@@ -49,7 +50,142 @@ final class HistorySearchCoverageTests: XCTestCase {
         let page = ClipboardPanelSearch.computePage(snapshot: data, query: "bgc", filter: .all, visibleCount: 2)
         XCTAssertTrue(page.hasMore)
         XCTAssertEqual(page.items, hits)
+        XCTAssertEqual(page.highlighter?.matchedIndices(in: cold.displayText), [0, 4, 10])
+        let scoped = ClipboardPanelSearch.computePage(
+            snapshot: data, query: "app:notes type:rich bgc", filter: .all, visibleCount: 2
+        )
+        XCTAssertEqual(scoped.highlighter?.matchedIndices(in: cold.displayText), [0, 4, 10])
+        XCTAssertNil(imageOnly.highlighter)
         XCTAssertEqual(ClipboardSearchService.search("bgc", snapshot: data).map(\.id), [exact.id, cold.id, weak.id])
+    }
+
+    @MainActor
+    func testPanelDefersColdRichTextAndQueueOutlivesTheReadSnapshot() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let board = NSPasteboard(name: .init("ClipShelf.Panel.\(UUID())"))
+        defer {
+            board.releaseGlobally()
+            try? FileManager.default.removeItem(at: directory)
+        }
+        let store = SQLiteHistoryStore(storageDirectory: directory)
+        let queue = PasteQueue()
+        let bytes = Data((0..<65536).map { UInt8(truncatingIfNeeded: $0) })
+        let rows = (0..<23).map { ClipboardItem(content: "formatted \($0)", rtfData: bytes, type: .richText) }
+        try store.saveItems(rows)
+        let data = snapshot(items: [], store: store)
+        let provider: NSItemProvider
+        do {
+            let page = ClipboardPanelSearch.computePage(snapshot: data, query: "formatted", filter: .all, visibleCount: 20)
+            XCTAssertTrue(page.hasMore)
+            XCTAssertEqual(page.items.count, 20)
+            XCTAssertTrue(page.items.allSatisfy { $0.hasDeferredRichText && $0.storedRTFByteCount == 0 })
+            var edited = try XCTUnwrap(page.items.first)
+            edited.content = "changed"
+            edited.rtfData = Data([14, 22])
+            XCTAssertTrue(try store.upsertItem(edited))
+            let selected = page.items[1]
+            XCTAssertTrue(try store.deleteItems(ids: [selected.id]))
+            XCTAssertEqual(page.items.first?.rtfData, bytes)
+            XCTAssertEqual(try store.loadItem(id: edited.id)?.rtfData, edited.rtfData)
+            XCTAssertNil(try store.loadItem(id: selected.id))
+            queue.enqueue(selected)
+            queue.enqueue([page.items[0], page.items[2]])
+            XCTAssertTrue(queue.pendingItems.allSatisfy { !$0.hasDeferredRichText })
+            provider = ClipboardItemDrag(
+                item: selected, image: nil, imageURL: nil, filePaths: [], isUnlocked: true, onReorder: nil
+            ).makeProvider()
+            XCTAssertEqual(try JSONDecoder().decode(ClipboardItem.self, from: JSONEncoder().encode(selected)).rtfData, bytes)
+        }
+        var db: OpaquePointer?
+        XCTAssertEqual(sqlite3_open_v2(store.dbURL.path, &db, SQLITE_OPEN_READWRITE, nil), SQLITE_OK)
+        defer { sqlite3_close(db) }
+        XCTAssertEqual(sqlite3_exec(db, "PRAGMA schema_version", nil, nil, nil), SQLITE_OK)
+        XCTAssertEqual(sqlite3_wal_checkpoint_v2(db, "main", SQLITE_CHECKPOINT_TRUNCATE, nil, nil), SQLITE_OK)
+        let dragged: Data? = await withCheckedContinuation { continuation in
+            provider.loadDataRepresentation(forTypeIdentifier: NSPasteboard.PasteboardType.rtf.rawValue) { data, _ in
+                continuation.resume(returning: data)
+            }
+        }
+        XCTAssertEqual(dragged, bytes)
+        for _ in 0..<3 {
+            let item = try XCTUnwrap(queue.dequeueNext())
+            let result = ClipboardPasteboardWriter.write(
+                item: item, to: board, autoPaste: false, asPlainText: false, smartPasteEnabled: false,
+                targetBundleID: nil, imagePayload: nil
+            )
+            XCTAssertTrue(result.didWrite)
+            XCTAssertEqual(board.data(forType: .rtf), bytes)
+            XCTAssertEqual(board.string(forType: .string), item.content)
+        }
+    }
+
+    func testPanelProjectionDoesNotChangeGeneralSearchOrHotPayloads() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = SQLiteHistoryStore(storageDirectory: directory)
+        let hot = ClipboardItem(content: "title hot", rtfData: Data([42]), type: .richText)
+        let rich = ClipboardItem(content: "title old", rtfData: Data([13]), type: .richText)
+        let plain = ClipboardItem(content: "title plain")
+        try store.saveItems([hot, rich, plain])
+        let data = snapshot(items: [hot], store: store)
+        let panel = ClipboardPanelSearch.computePage(snapshot: data, query: "title", filter: .text, visibleCount: 10)
+        let full = ClipboardSearchService.search("title", snapshot: data)
+        XCTAssertEqual(panel.items, full)
+        XCTAssertEqual(panel.items.filter(\.hasDeferredRichText).map(\.id), [rich.id])
+        XCTAssertFalse(full.contains(where: \.hasDeferredRichText))
+        XCTAssertEqual(panel.items.first { $0.id == hot.id }?.rtfData, Data([42]))
+    }
+
+    @MainActor
+    func testPanelStartsWithRecentPageAndExtendsItInOrder() {
+        let rows = (0..<235).map { ClipboardItem(content: "recent \($0)") }
+        let data = snapshot(items: rows, store: InMemoryClipboardHistoryStore())
+        let search = ClipboardPanelSearch(initialItems: rows)
+        XCTAssertEqual(search.page.items, Array(rows.prefix(ClipboardPanelSearch.renderPageSize)))
+        XCTAssertEqual(search.page.totalCount, rows.count)
+        XCTAssertTrue(search.page.hasMore)
+        search.update(snapshot: data, text: "", filter: .all, loadMore: true) { page in
+            XCTAssertFalse(page.hasMore)
+            XCTAssertEqual(page.items, rows)
+        }
+        search.dismiss()
+        XCTAssertTrue(search.page.items.isEmpty)
+        XCTAssertFalse(search.isSearching)
+        search.update(snapshot: data, text: "", filter: .all, reset: true) { page in
+            XCTAssertTrue(page.hasMore)
+            XCTAssertEqual(page.items.count, ClipboardPanelSearch.renderPageSize)
+        }
+    }
+
+    @MainActor
+    func testPanelDisposalDetachesTheViewAndDelegate() {
+        let panel = FloatingPanel(
+            contentRect: NSRect(x: 0, y: 0, width: 320, height: 480),
+            styleMask: [.titled, .nonactivatingPanel], backing: .buffered, defer: false
+        )
+        panel.isReleasedWhenClosed = false
+        let view = NSView()
+        panel.contentView = view
+        XCTAssertTrue(view.window === panel)
+        panel.disposeClipboardPanel()
+        XCTAssertNil(view.window)
+        XCTAssertNil(panel.contentView)
+        XCTAssertNil(panel.delegate)
+    }
+
+    func testCompressedPreviewsPreserveGraphemesAcrossDecodeBoundaries() {
+        let units = ["abc", "你", "a🌻", "cafe\u{301}", "👩🏾‍💻👨‍👨‍👧‍👦", "a" + String(repeating: "\u{301}", count: 200)]
+        for unit in units {
+            let original = String(repeating: unit, count: 12_000)
+            let item = ClipboardItem(content: original, type: .richText)
+            XCTAssertLessThan(item.text.storedByteCount, original.utf8.count)
+            XCTAssertEqual(item.displayText, String(original.prefix(50)) + "...")
+            XCTAssertEqual(item.content, original)
+            XCTAssertEqual(item.text.textForDisplay(upTo: 2048).prefix(2049), original.prefix(2049))
+        }
+        let large = ClipboardItem(content: String(repeating: "很长的中文", count: 10_000))
+        XCTAssertLessThan(large.text.textForDisplay(upTo: 50).utf8.count, 256)
+        XCTAssertLessThan(large.text.textForDisplay(upTo: 2048).utf8.count, 8300)
     }
 
     func testSnapshotWinsOverStoredCopiesAndExcludesExpiredAndDeletedRows() {

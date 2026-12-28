@@ -18,6 +18,22 @@ private final class CompressedPayload: Sendable {
         originalCount = input.count
     }
 
+    func prefixForDisplay(upTo count: Int) -> String? {
+        guard count >= 0, count < originalCount / 4 - 2 else { return nil }
+        let capacity = (count + 2) * 4
+        let partial = withUnsafeTemporaryAllocation(of: UInt8.self, capacity: capacity) { output in
+            let written = bytes.withUnsafeBytes { encoded in
+                compression_decode_buffer(
+                    output.baseAddress!, capacity, encoded.bindMemory(to: UInt8.self).baseAddress!,
+                    encoded.count, nil, COMPRESSION_LZ4
+                )
+            }
+            return String(decoding: output.prefix(written), as: UTF8.self)
+        }
+        guard partial.prefix(count + 2).count == count + 2 else { return nil }
+        return partial
+    }
+
     func decode(into output: UnsafeMutableBufferPointer<UInt8>) {
         let length = bytes.withUnsafeBytes { encoded in
             compression_decode_buffer(output.baseAddress!, originalCount, encoded.bindMemory(to: UInt8.self).baseAddress!, encoded.count, nil, COMPRESSION_LZ4)
@@ -56,6 +72,13 @@ struct ClipboardText: Hashable, Sendable {
         }
     }
 
+    func textForDisplay(upTo count: Int) -> String {
+        if case .packed(let payload, _) = storage, let prefix = payload.prefixForDisplay(upTo: count) {
+            return prefix
+        }
+        return value
+    }
+
     var isEmpty: Bool {
         if case .plain(let text) = storage { return text.isEmpty }
         return false
@@ -84,6 +107,7 @@ struct ClipboardText: Hashable, Sendable {
 private enum RichTextPayload: Equatable, Sendable {
     case plain(Data)
     case packed(CompressedPayload)
+    case deferred(SQLiteHistoryStore.PanelReader, Int64)
 
     init(_ data: Data, compact: Bool = true) {
         if compact, data.count >= 4096, let payload = data.withUnsafeBytes({ CompressedPayload($0) }) {
@@ -93,8 +117,9 @@ private enum RichTextPayload: Equatable, Sendable {
         }
     }
 
-    var value: Data {
+    var value: Data? {
         switch self {
+        case .deferred(let reader, let row): return reader.richText(row: row)
         case .plain(let data): return data
         case .packed(let payload):
             var data = Data(count: payload.originalCount)
@@ -107,11 +132,13 @@ private enum RichTextPayload: Equatable, Sendable {
         switch self {
         case .plain(let data): return data
         case .packed(let payload): return payload.bytes
+        case .deferred: return Data()
         }
     }
 
     static func == (lhs: Self, rhs: Self) -> Bool {
         if case .packed(let a) = lhs, case .packed(let b) = rhs, a === b { return true }
+        if case .deferred(let a, let i) = lhs, case .deferred(let b, let j) = rhs, a === b && i == j { return true }
         return lhs.value == rhs.value
     }
 }
@@ -174,6 +201,28 @@ struct ClipboardItem: Identifiable, Codable, Equatable {
 
     var storedRTFByteCount: Int { richText?.storedBytes.count ?? 0 }
 
+    mutating func deferRichText(to reader: SQLiteHistoryStore.PanelReader, row: Int64) {
+        richText = .deferred(reader, row)
+    }
+
+    var hasDeferredRichText: Bool {
+        if case .deferred = richText { return true }
+        return false
+    }
+
+    func prefetchRichText() {
+        if case .deferred(let reader, let row) = richText {
+            _ = reader.richText(row: row, prefetch: true)
+        }
+    }
+
+    func materializingRichText() -> ClipboardItem {
+        guard hasDeferredRichText, let data = rtfData else { return self }
+        var item = self
+        item.rtfData = data
+        return item
+    }
+
     func hashRichText(into hasher: inout Hasher) {
         guard let richText else {
             hasher.combine(-1)
@@ -182,6 +231,14 @@ struct ClipboardItem: Identifiable, Codable, Equatable {
         switch richText {
         case .plain(let bytes): hasher.combine(bytes.count)
         case .packed(let payload): hasher.combine(payload.originalCount)
+        case .deferred:
+            guard let data = richText.value else {
+                hasher.combine(-1)
+                return
+            }
+            hasher.combine(data.count)
+            RichTextPayload(data).storedBytes.withUnsafeBytes { hasher.combine(bytes: $0) }
+            return
         }
         richText.storedBytes.withUnsafeBytes { hasher.combine(bytes: $0) }
     }
@@ -272,7 +329,7 @@ struct ClipboardItem: Identifiable, Codable, Equatable {
     }
     
     var displayText: String {
-        Self.preview(of: text.value)
+        Self.preview(of: text.textForDisplay(upTo: 50))
     }
 
     static func preview(of content: String) -> String {

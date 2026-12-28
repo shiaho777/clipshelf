@@ -7,7 +7,6 @@ class QuickPastePanel: ObservableObject {
     static let shared = QuickPastePanel()
 
     private var panel: NSPanel?
-    private var hostingController: NSHostingController<QuickPasteView>?
     private(set) var isVisible = false
     private weak var clipboardManager: ClipboardManager?
     private var clickMonitor: Any?
@@ -30,8 +29,8 @@ class QuickPastePanel: ObservableObject {
         } onPaste: { [weak self] item, plain in
             self?.pasteAndClose(item: item, asPlainText: plain)
         }
-        let controller = NSHostingController(rootView: view)
-        hostingController = controller
+        let hostingView = NSHostingView(rootView: view)
+        hostingView.sizingOptions = []
 
         let panelSize = NSSize(width: 320, height: 240)
         let panel = NSPanel(
@@ -49,23 +48,17 @@ class QuickPastePanel: ObservableObject {
         panel.appearance = NSAppearance(named: .darkAqua)
         panel.hidesOnDeactivate = false
         panel.isReleasedWhenClosed = false
+        panel.isRestorable = false
 
         let vibrantView = NSVisualEffectView(frame: NSRect(origin: .zero, size: panelSize))
         vibrantView.material = .hudWindow
         vibrantView.blendingMode = .behindWindow
         vibrantView.state = .active
         vibrantView.autoresizingMask = [.width, .height]
-        let hostingView = controller.view
-        hostingView.translatesAutoresizingMaskIntoConstraints = false
-        hostingView.layer?.backgroundColor = .clear
+        hostingView.frame = vibrantView.bounds
+        hostingView.autoresizingMask = [.width, .height]
         panel.contentView = vibrantView
         vibrantView.addSubview(hostingView)
-        NSLayoutConstraint.activate([
-            hostingView.topAnchor.constraint(equalTo: vibrantView.topAnchor),
-            hostingView.bottomAnchor.constraint(equalTo: vibrantView.bottomAnchor),
-            hostingView.leadingAnchor.constraint(equalTo: vibrantView.leadingAnchor),
-            hostingView.trailingAnchor.constraint(equalTo: vibrantView.trailingAnchor)
-        ])
 
         panel.minSize = NSSize(width: 240, height: 160)
         panel.maxSize = NSSize(width: 400, height: 400)
@@ -103,7 +96,6 @@ class QuickPastePanel: ObservableObject {
         guard isVisible else { return }
         isVisible = false
         let hidingPanel = panel
-        let originalFrame = panel?.frame ?? .zero
         NSAnimationContext.runAnimationGroup({ ctx in
             ctx.duration = 0.1
             ctx.timingFunction = CAMediaTimingFunction(name: .easeIn)
@@ -111,11 +103,12 @@ class QuickPastePanel: ObservableObject {
         }, completionHandler: { [weak self] in
             Task { @MainActor [weak self] in
                 hidingPanel?.orderOut(nil)
+                autoreleasepool { hidingPanel?.disposeClipboardPanel() }
                 guard let self, self.panel === hidingPanel else { return }
-                self.panel?.setFrame(originalFrame, display: false)
-                self.panel?.alphaValue = 1
                 self.panel = nil
-                self.hostingController = nil
+                ClipboardItemRow.clearCaches()
+                ClipboardItem.clearFilePathCache()
+                ContentDetector.clearCaches()
                 self.clipboardManager?.releaseUnusedMemory()
             }
         })
@@ -293,7 +286,7 @@ struct QuickPasteView: View {
             let snapshot = clipboardManager.searchSnapshot()
             let limit = maxItems
             let matches = await ClipboardSearchService.inBackground {
-                ClipboardSearchService.search(query, limit: limit, snapshot: snapshot)
+                ClipboardSearchService.search(query, limit: limit, snapshot: snapshot.forPanel())
             }
             if !Task.isCancelled {
                 searchResults = matches

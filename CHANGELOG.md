@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.3.9] - 2026-12-29
+
+### Changed
+- The panel opens with the first page of recent items ready. Closing it cancels prefetches and releases the result page and view hierarchy.
+- Older rich text is fetched on demand from a consistent database snapshot. Visible rows prefetch small payloads, while copying or dragging can immediately request the full content.
+- Long previews decode only the required prefix when possible. Search highlights are computed for visible rows, and fewer decoded thumbnails remain in memory. The app also opts into a space-efficient allocator.
+
 ## [1.3.8] - 2026-12-29
 
 ### Changed

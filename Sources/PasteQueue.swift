@@ -22,13 +22,13 @@ final class PasteQueue: ObservableObject {
     func enqueue(_ items: [ClipboardItem]) {
         guard !items.isEmpty else { return }
         objectWillChange.send()
-        storage.append(contentsOf: items.lazy.map(Optional.some))
+        storage.append(contentsOf: items.lazy.map { $0.materializingRichText() })
         NotificationCenter.default.post(name: .pasteQueueChanged, object: nil)
     }
 
     func enqueue(_ item: ClipboardItem) {
         objectWillChange.send()
-        storage.append(item)
+        storage.append(item.materializingRichText())
         NotificationCenter.default.post(name: .pasteQueueChanged, object: nil)
     }
 
@@ -47,9 +47,9 @@ final class PasteQueue: ObservableObject {
         objectWillChange.send()
         if headIndex > 0 {
             headIndex -= 1
-            storage[headIndex] = item
+            storage[headIndex] = item.materializingRichText()
         } else {
-            storage.insert(item, at: 0)
+            storage.insert(item.materializingRichText(), at: 0)
         }
         NotificationCenter.default.post(name: .pasteQueueChanged, object: nil)
     }

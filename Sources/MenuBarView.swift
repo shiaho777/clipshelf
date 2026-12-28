@@ -27,7 +27,7 @@ struct MenuBarView: View {
     @State private var showSnippets = false
     @State private var editingItem: ClipboardItem?
     @State private var scrollProxy: ScrollViewProxy?
-    @StateObject private var search = ClipboardPanelSearch()
+    @StateObject private var search: ClipboardPanelSearch
     private var filteredItems: [ClipboardItem] { search.page.items }
     @State private var isMultiSelectMode = false
     @State private var selectedItemIDs: Set<UUID> = []
@@ -41,12 +41,28 @@ struct MenuBarView: View {
     @State private var cachedAppFilters: [FilterType] = []
     @FocusState private var isSearchFocused: Bool
     @Namespace private var filterAnimation
-    var onPaste: (ClipboardItem, Bool) -> Bool = { _, _ in false }
-    var onQueuePrepared: () -> Void = {}
-    var onOpenSettings: () -> Void = {}
-    var onOpenRulesTest: () -> Void = {}
+    let onPaste: (ClipboardItem, Bool) -> Bool
+    let onQueuePrepared: () -> Void
+    let onOpenSettings: () -> Void
+    let onOpenRulesTest: () -> Void
     @ObservedObject private var pasteQueue = PasteQueue.shared
     @EnvironmentObject private var frontmostApp: FrontmostAppInfo
+
+    init(
+        clipboardManager: ClipboardManager, snippetManager: SnippetManager,
+        onPaste: @escaping (ClipboardItem, Bool) -> Bool = { _, _ in false },
+        onQueuePrepared: @escaping () -> Void = {},
+        onOpenSettings: @escaping () -> Void = {},
+        onOpenRulesTest: @escaping () -> Void = {}
+    ) {
+        self.clipboardManager = clipboardManager
+        self.snippetManager = snippetManager
+        self.onPaste = onPaste
+        self.onQueuePrepared = onQueuePrepared
+        self.onOpenSettings = onOpenSettings
+        self.onOpenRulesTest = onOpenRulesTest
+        _search = StateObject(wrappedValue: ClipboardPanelSearch(initialItems: clipboardManager.items))
+    }
 
     private func updateFilteredItems(reset: Bool = false, loadMore: Bool = false, debounce: Bool = false) {
         search.update(
@@ -206,7 +222,6 @@ struct MenuBarView: View {
         let isFocused = focusedIndex == index
         let isUnlocked = unlockedItemIDs.contains(item.id)
         let isSelected = selectedItemIDs.contains(item.id)
-        let highlights = search.page.highlights[item.id]
         let selectAction: (() -> Void)? = isMultiSelectMode ? {
             withAnimation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.7)) {
                 if selectedItemIDs.contains(item.id) {
@@ -241,7 +256,7 @@ struct MenuBarView: View {
             onTransform: { handleTransform($0) },
             isSelected: isSelected,
             onSelect: selectAction,
-            highlightIndices: highlights,
+            highlighter: search.page.highlighter,
             isUnlocked: isUnlocked,
             onUnlock: { unlockedItemIDs.insert(item.id) },
             onReorder: { sourceID, placeBefore in
@@ -673,13 +688,18 @@ struct MenuBarView: View {
                 unlockedItemIDs = []
             }
             cachedAppFilters = ClipboardPanelSearch.appFilters(from: clipboardManager.items)
-            updateFilteredItems(reset: true)
+            if lastRevision == nil && search.page.totalCount == clipboardManager.items.count {
+                clipboardManager.prefetchThumbnails(for: filteredItems)
+            } else {
+                updateFilteredItems(reset: true)
+            }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
                 isSearchFocused = true
             }
         }
         .onDisappear {
-            search.cancel()
+            search.dismiss()
+            clipboardManager.cancelThumbnailPrefetch()
         }
         .onChange(of: searchText) { _ in
             focusedIndex = nil
@@ -756,13 +776,7 @@ private struct HistoryRowSlot<Content: View>: View {
                 Color.clear.frame(height: height)
             } else {
                 content()
-                    .background {
-                        GeometryReader { layout in
-                            Color.clear
-                                .onAppear { height = layout.size.height }
-                                .onChange(of: layout.size.height) { height = $0 }
-                        }
-                    }
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
             }
         }
         .onAppear { offscreen = false }

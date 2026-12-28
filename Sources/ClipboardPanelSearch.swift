@@ -69,10 +69,25 @@ enum ClipboardListPaginator {
 
 @MainActor
 final class ClipboardPanelSearch: ObservableObject {
-    @Published private(set) var page = Page(items: [], hasMore: false, totalCount: 0, highlights: [:])
+    @Published private(set) var page: Page
     @Published private(set) var isSearching = false
     private var pending: Task<Void, Never>?
     private var visibleCount = renderPageSize
+
+    init(initialItems: [ClipboardItem] = []) {
+        page = Self.recentPage(initialItems, limit: Self.renderPageSize)
+    }
+
+    private nonisolated static func recentPage(_ items: [ClipboardItem], limit: Int) -> Page {
+        let page = ClipboardListPaginator.page(from: items, visibleCount: limit) { _ in true }
+        return Page(items: page.items, hasMore: page.hasMore, totalCount: items.count, highlighter: nil)
+    }
+
+    func dismiss() {
+        cancel()
+        visibleCount = Self.renderPageSize
+        page = Page(items: [], hasMore: false, totalCount: 0, highlighter: nil)
+    }
 
     func cancel() {
         pending?.cancel()
@@ -95,10 +110,11 @@ final class ClipboardPanelSearch: ObservableObject {
             onUpdate(page)
             return
         }
+        let deadline = ContinuousClock.now + .milliseconds(150)
         isSearching = true
-        if reset { page = Page(items: [], hasMore: false, totalCount: 0, highlights: [:]) }
+        if reset { page = Page(items: [], hasMore: false, totalCount: 0, highlighter: nil) }
         pending = Task { [weak self] in
-            if debounce { try? await Task.sleep(nanoseconds: 150_000_000) }
+            if debounce { try? await Task.sleep(until: deadline, clock: .continuous) }
             guard !Task.isCancelled else { return }
             let result = await ClipboardSearchService.inBackground {
                 Self.computePage(snapshot: snapshot, query: query, filter: filter, visibleCount: count)
@@ -129,7 +145,7 @@ final class ClipboardPanelSearch: ObservableObject {
         let items: [ClipboardItem]
         let hasMore: Bool
         let totalCount: Int
-        let highlights: [UUID: Set<Int>]
+        let highlighter: FuzzySearch.Highlighter?
     }
 
     nonisolated static func computePage(
@@ -139,33 +155,20 @@ final class ClipboardPanelSearch: ObservableObject {
         visibleCount: Int
     ) -> Page {
         if query.isEmpty && filter == .all {
-            let page = ClipboardListPaginator.page(from: snapshot.items, visibleCount: visibleCount) { _ in true }
-            return Page(
-                items: page.items, hasMore: page.hasMore, totalCount: snapshot.items.count, highlights: [:]
-            )
+            return recentPage(snapshot.items, limit: visibleCount)
         }
         let predicate: ((ClipboardItem) -> Bool)? = filter == .all ? nil : filter.matches
         let searched = ClipboardSearchService.search(
-            query, limit: visibleCount + 1, where: predicate, snapshot: snapshot
+            query, limit: visibleCount + 1, where: predicate, snapshot: snapshot.forPanel()
         )
         let hasMore = searched.count > visibleCount
         let page = Array(searched.prefix(visibleCount))
-        var map: [UUID: Set<Int>] = [:]
         let terms = FuzzySearch.parseQuery(query).textTokens.joined(separator: " ")
-        if let highlighter = FuzzySearch.Highlighter(terms) {
-            for item in page {
-                if Task.isCancelled { break }
-                let displayText = item.type == .image ? (item.ocrText ?? "") : item.displayText
-                if let indices = highlighter.matchedIndices(in: displayText) {
-                    map[item.id] = indices
-                }
-            }
-        }
         return Page(
             items: page,
             hasMore: hasMore,
             totalCount: hasMore ? page.count + 1 : page.count,
-            highlights: map
+            highlighter: FuzzySearch.Highlighter(terms)
         )
     }
 }

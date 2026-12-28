@@ -1,6 +1,15 @@
 import AppKit
 import SwiftUI
 
+extension NSPanel {
+    func disposeClipboardPanel() {
+        delegate = nil
+        makeFirstResponder(nil)
+        contentView = nil
+        close()
+    }
+}
+
 class FloatingPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }

@@ -39,7 +39,7 @@ class ImageCache {
         sharedFileCache.countLimit = 8
         sharedFileCache.totalCostLimit = scaled(4 * 1024 * 1024)
         thumbnailCache.countLimit = 48
-        thumbnailCache.totalCostLimit = scaled(4 * 1024 * 1024)
+        thumbnailCache.totalCostLimit = scaled(2 * 1024 * 1024)
         thumbnailDataCache.countLimit = 64
         thumbnailDataCache.totalCostLimit = scaled(2 * 1024 * 1024)
         sharedDataCache.countLimit = 8
@@ -192,7 +192,7 @@ class ImageCache {
             return cached
         }
         guard let data = thumbnailDataCache.object(forKey: cacheKey),
-              let image = NSImage(data: data as Data) else { return nil }
+              let image = NSImage(data: Data(referencing: data)) else { return nil }
         cacheImage(image, bytes: data.length, key: cacheKey, in: thumbnailCache)
         return image
     }

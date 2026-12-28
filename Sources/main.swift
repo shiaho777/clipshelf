@@ -164,6 +164,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             defer: false
         )
         panel.isReleasedWhenClosed = false
+        panel.isRestorable = false
         panel.standardWindowButton(.closeButton)?.isEnabled = true
         panel.standardWindowButton(.miniaturizeButton)?.isEnabled = false
         panel.standardWindowButton(.zoomButton)?.isEnabled = false
@@ -177,7 +178,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         panel.appearance = NSAppearance(named: .darkAqua)
         panel.minSize = minPanelSize
         panel.maxSize = maxPanelSize
-        let controller = NSHostingController(
+        let hostingView = NSHostingView(
             rootView: MenuBarView(
                 clipboardManager: clipboardManager,
                 snippetManager: snippetManager,
@@ -201,19 +202,13 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             vibrantView.blendingMode = .behindWindow
             vibrantView.state = .active
             vibrantView.autoresizingMask = [.width, .height]
-            let hostingView = controller.view
-            hostingView.translatesAutoresizingMaskIntoConstraints = false
-            hostingView.layer?.backgroundColor = .clear
+            hostingView.sizingOptions = []
+            hostingView.frame = contentView.bounds
+            hostingView.autoresizingMask = [.width, .height]
             contentView.addSubview(vibrantView)
             contentView.addSubview(hostingView)
-            NSLayoutConstraint.activate([
-                hostingView.topAnchor.constraint(equalTo: contentView.topAnchor),
-                hostingView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
-                hostingView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
-                hostingView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor)
-            ])
         } else {
-            panel.contentViewController = controller
+            panel.contentView = hostingView
         }
 
         return panel
@@ -309,7 +304,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             self.clipboardManager.cleanupOldItems()
         }
 
-        let panel = self.panel ?? makePanel()
+        let panel = self.panel ?? autoreleasepool { makePanel() }
         self.panel = panel
         let buttonRect = button.window?.convertToScreen(button.convert(button.bounds, to: nil)) ?? .zero
         let panelSize = panel.frame.size
@@ -394,8 +389,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     
     private func releaseHiddenPanel() {
         guard let panel, !panel.isVisible, !isPanelAnimating, !PopupPresentation.hasVisiblePopup else { return }
-        panel.contentView = nil
         self.panel = nil
+        autoreleasepool { panel.disposeClipboardPanel() }
         ImageCache.shared.clearAll()
         ClipboardItem.clearFilePathCache()
         ClipboardItemRow.clearCaches()

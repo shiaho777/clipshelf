@@ -152,7 +152,7 @@ struct ClipboardItemRow: View {
     var onTransform: ((String) -> Void)? = nil
     var isSelected: Bool = false
     var onSelect: (() -> Void)? = nil
-    var highlightIndices: Set<Int>? = nil
+    var highlighter: FuzzySearch.Highlighter? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var lang = LanguageManager.shared
     var isUnlocked: Bool = false
@@ -214,9 +214,13 @@ struct ClipboardItemRow: View {
         }
     }
 
+    private var rowText: String {
+        item.type == .text ? item.content : item.text.textForDisplay(upTo: 2048)
+    }
+
     var body: some View {
         let isText = item.type == .text || item.type == .richText
-        let content = item.type == .image ? "" : item.content
+        let content = item.type == .image ? "" : rowText
         let detection = isText ? ContentDetector.analyze(content) : .empty
         let rawPreview = ClipboardItem.preview(of: content)
         let autoMasked = isText ? SecretMasker.masked(rawPreview) : nil
@@ -320,7 +324,7 @@ struct ClipboardItemRow: View {
                                 .font(.system(size: 9))
                                 .foregroundStyle(.orange.opacity(0.7))
                         }
-                        highlightedDisplayText(shownPreview)
+                        highlightedDisplayText(shownPreview, original: rawPreview)
                             .lineLimit(2)
                             .font(.system(size: 13))
                         if item.type == .richText {
@@ -548,16 +552,29 @@ struct ClipboardItemRow: View {
             if RowHoverTracker.shared.itemID == item.id { RowHoverTracker.shared.set(nil) }
         }
         .task(id: item.id) {
-            guard item.type == .image, loadedImage == nil, cachedRowThumbnail == nil, image == nil else { return }
-            let fileName = imageURL?.lastPathComponent ?? item.imageFileName
-            guard let fileName else { return }
-            let imageData = await Task.detached(priority: .utility) {
-                ImageCache.shared.thumbnailData(for: fileName, maxPixelSize: 160) {
-                    try? Data(contentsOf: AppStoragePaths.defaultStorageDirectory()
-                        .appendingPathComponent("images", isDirectory: true)
-                        .appendingPathComponent(fileName), options: [.mappedIfSafe])
+            guard !Task.isCancelled else { return }
+            if item.hasDeferredRichText {
+                if !isFocused {
+                    do { try await Task.sleep(for: .milliseconds(40)) } catch { return }
                 }
-            }.value
+                let task = Task.detached(priority: .utility) { [item] in item.prefetchRichText() }
+                await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
+                return
+            }
+            guard item.type == .image, loadedImage == nil, cachedRowThumbnail == nil, image == nil else { return }
+            guard let fileName = imageURL?.lastPathComponent ?? item.imageFileName else { return }
+            let task = Task.detached(priority: .utility) { () -> Data? in
+                guard !Task.isCancelled else { return nil }
+                return autoreleasepool {
+                    ImageCache.shared.thumbnailData(for: fileName, maxPixelSize: 160) {
+                        guard !Task.isCancelled else { return nil }
+                        return try? Data(contentsOf: AppStoragePaths.defaultStorageDirectory()
+                            .appendingPathComponent("images", isDirectory: true)
+                            .appendingPathComponent(fileName), options: [.mappedIfSafe])
+                    }
+                }
+            }
+            let imageData = await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
             guard !Task.isCancelled else { return }
             loadedImage = cachedRowThumbnail ?? imageData.flatMap(NSImage.init(data:))
         }
@@ -612,8 +629,8 @@ struct ClipboardItemRow: View {
         return "\(typeDesc)\(suffix): \(content)"
     }
 
-    private func highlightedDisplayText(_ text: String) -> Text {
-        guard let indices = highlightIndices, !indices.isEmpty else {
+    private func highlightedDisplayText(_ text: String, original: String) -> Text {
+        guard let indices = highlighter?.matchedIndices(in: original), !indices.isEmpty else {
             return Text(text)
                 .foregroundColor(.primary.opacity(0.95))
         }
