@@ -2,7 +2,6 @@ import SwiftUI
 import AppKit
 
 struct KeyboardShortcutHandler: NSViewRepresentable {
-    var onNumberPressed: ((Int) -> Void)? = nil
     var onArrowPressed: ((Int) -> Void)? = nil
     var onEnterPressed: ((Bool) -> Void)? = nil
     var onEscPressed: (() -> Void)? = nil
@@ -12,7 +11,6 @@ struct KeyboardShortcutHandler: NSViewRepresentable {
     
     func makeNSView(context: Context) -> KeyboardHandlerView {
         let view = KeyboardHandlerView()
-        view.onNumberPressed = onNumberPressed
         view.onArrowPressed = onArrowPressed
         view.onEnterPressed = onEnterPressed
         view.onEscPressed = onEscPressed
@@ -23,7 +21,6 @@ struct KeyboardShortcutHandler: NSViewRepresentable {
     }
     
     func updateNSView(_ nsView: KeyboardHandlerView, context: Context) {
-        nsView.onNumberPressed = onNumberPressed
         nsView.onArrowPressed = onArrowPressed
         nsView.onEnterPressed = onEnterPressed
         nsView.onEscPressed = onEscPressed
@@ -34,7 +31,6 @@ struct KeyboardShortcutHandler: NSViewRepresentable {
 }
 
 class KeyboardHandlerView: NSView {
-    var onNumberPressed: ((Int) -> Void)?
     var onArrowPressed: ((Int) -> Void)?
     var onEnterPressed: ((Bool) -> Void)?
     var onEscPressed: (() -> Void)?
@@ -78,11 +74,6 @@ class KeyboardHandlerView: NSView {
     func handleShortcut(_ event: NSEvent, editing: Bool) -> Bool {
         let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
         let code = event.keyCode
-        if flags == .command, let onNumberPressed,
-           let index = [18, 19, 20, 21, 23, 22, 26, 28, 25].firstIndex(of: Int(code)) {
-            onNumberPressed(index + 1)
-            return true
-        }
         if (code == 36 || code == 76), flags.isEmpty || flags == .shift, let onEnterPressed {
             onEnterPressed(flags.contains(.shift))
             return true

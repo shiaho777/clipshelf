@@ -30,9 +30,8 @@ final class HistorySearchCoverageTests: XCTestCase {
     func testSearchShortcutsPreserveTypingAndUseOnlyAssignedCommands() throws {
         let handler = KeyboardHandlerView()
         var actions: [String] = []
-        handler.onNumberPressed = { actions.append("\($0)") }
         handler.onArrowPressed = { actions.append("move\($0)") }
-        handler.onEnterPressed = { actions.append($0 ? "plain" : "paste") }
+        handler.onEnterPressed = { actions.append($0 ? "plain" : "copy") }
         handler.onSpacePressed = { actions.append("preview") }
         handler.onEditPressed = { actions.append("edit") }
         func event(_ code: UInt16, _ flags: NSEvent.ModifierFlags = []) throws -> NSEvent {
@@ -49,9 +48,13 @@ final class HistorySearchCoverageTests: XCTestCase {
         XCTAssertFalse(try handler.handleShortcut(event(125, .option), editing: true))
         XCTAssertTrue(try handler.handleShortcut(event(125, .function), editing: true))
         XCTAssertTrue(try handler.handleShortcut(event(36, .shift), editing: true))
-        XCTAssertTrue(try handler.handleShortcut(event(25, .command), editing: true))
+        XCTAssertTrue(try handler.handleShortcut(event(36), editing: true))
+        for key: UInt16 in [18, 19, 20, 21, 23, 22, 26, 28, 25] {
+            XCTAssertFalse(try handler.handleShortcut(event(key, .command), editing: true))
+            XCTAssertFalse(try handler.handleShortcut(event(key, .command), editing: false))
+        }
         XCTAssertTrue(try handler.handleShortcut(event(49), editing: false))
-        XCTAssertEqual(actions, ["move1", "plain", "9", "preview"])
+        XCTAssertEqual(actions, ["move1", "plain", "copy", "preview"])
     }
 
     @MainActor

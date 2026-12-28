@@ -42,7 +42,6 @@
 "settings.launchAtLogin" = "Launch at Login";
 "settings.launchAtLoginFailed" = "Failed to update launch-at-login permission";
 "settings.launchAtLoginNeedsApproval" = "Approve ClipShelf in System Settings → Login Items to finish enabling launch at login";
-"settings.hotkeys.section" = "Hotkeys";
 "settings.history.section" = "History";
 "settings.maxHistory" = "History Limit";
 "settings.hotWindow" = "Memory Hot Window";
@@ -61,7 +60,7 @@
 "settings.tab.data" = "Data";
 "settings.tab.about" = "About";
 
-"hotkey.main" = "Main Shortcut";
+"hotkey.main" = "Open Main Panel";
 "hotkey.recording" = "Recording...";
 
 "preview.title" = "Preview";
@@ -191,10 +190,6 @@
 "about.reportBug" = "Report a Bug";
 
 "preview.imageFailed" = "Image could not be loaded";
-
-"quickpaste.title" = "Quick Copy";
-"quickpaste.hint" = "⌘1–9 copy · ↑↓ navigate · ↵ copy · Esc close";
-"hotkey.quickPaste" = "Quick Copy Shortcut";
 
 "copy.failed" = "Could not write this item to the clipboard. Try again.";
 "biometric.failed" = "Authentication failed or was cancelled. The item stays locked.";

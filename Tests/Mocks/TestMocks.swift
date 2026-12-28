@@ -235,21 +235,12 @@ final class InMemoryAppPreferencesStore: AppPreferencesStore {
 
 final class InMemoryHotKeyStore: HotKeyStore {
     var config: HotKeyConfig?
-    var quickPasteConfig: HotKeyConfig?
 
     func loadMainHotKey() throws -> HotKeyConfig? { config }
 
     @discardableResult
     func saveMainHotKey(_ config: HotKeyConfig) throws -> Bool {
         self.config = config
-        return true
-    }
-    
-    func loadQuickPasteHotKey() throws -> HotKeyConfig? { quickPasteConfig }
-
-    @discardableResult
-    func saveQuickPasteHotKey(_ config: HotKeyConfig) throws -> Bool {
-        self.quickPasteConfig = config
         return true
     }
 }

@@ -42,7 +42,6 @@
 "settings.launchAtLogin" = "开机自启动";
 "settings.launchAtLoginFailed" = "更新开机自启动权限失败";
 "settings.launchAtLoginNeedsApproval" = "请在 系统设置 → 登录项与扩展 中允许 ClipShelf，以完成开机自启动";
-"settings.hotkeys.section" = "快捷键";
 "settings.history.section" = "历史记录";
 "settings.maxHistory" = "历史记录上限";
 "settings.hotWindow" = "内存热窗口";
@@ -61,7 +60,7 @@
 "settings.tab.data" = "数据";
 "settings.tab.about" = "关于";
 
-"hotkey.main" = "主快捷键";
+"hotkey.main" = "打开主面板";
 "hotkey.recording" = "录制中...";
 
 "preview.title" = "预览";
@@ -192,9 +191,6 @@
 
 "preview.imageFailed" = "图片无法加载";
 
-"quickpaste.title" = "快速复制";
-"quickpaste.hint" = "⌘1–9 复制 · ↑↓ 选择 · 回车复制 · Esc 关闭";
-"hotkey.quickPaste" = "快速复制快捷键";
 
 "copy.failed" = "写入剪贴板失败，请重试。";
 "biometric.failed" = "认证失败或已取消，内容保持锁定。";

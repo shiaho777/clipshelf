@@ -64,10 +64,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         hotKeyManager.onMainHotKey = { [weak self] in
             self?.togglePanel()
         }
-        hotKeyManager.onQuickPasteHotKey = { [weak self] in
-            self?.toggleQuickPaste()
-        }
-        
+
         registerGlobalHotKey()
 
         clipboardManager.$lastSmartPasteDescription
@@ -168,14 +165,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             var hotKeyID = EventHotKeyID()
             GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID), nil, MemoryLayout<EventHotKeyID>.size, nil, &hotKeyID)
             
-            if hotKeyID.signature == HotKeyManager.mainHotKeySignature {
-                DispatchQueue.main.async {
-                    appDelegate.hotKeyManager.onMainHotKey?()
-                }
-            } else if hotKeyID.signature == HotKeyManager.quickPasteHotKeySignature {
-                DispatchQueue.main.async {
-                    appDelegate.hotKeyManager.onQuickPasteHotKey?()
-                }
+            guard hotKeyID.signature == HotKeyManager.mainHotKeySignature,
+                  hotKeyID.id == HotKeyManager.mainHotKeyID else { return OSStatus(eventNotHandledErr) }
+            DispatchQueue.main.async {
+                appDelegate.hotKeyManager.onMainHotKey?()
             }
             return noErr
         }
@@ -186,7 +179,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             logger.error("Failed to install global hotkey event handler: \(installStatus, privacy: .public)")
         }
         hotKeyManager.reregisterMainHotKey()
-        hotKeyManager.reregisterQuickPasteHotKey()
     }
     
     @objc func togglePanel() {
@@ -208,23 +200,14 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         return false
     }
 
-    private func previousApplication() -> NSRunningApplication? {
-        if let front = NSWorkspace.shared.frontmostApplication,
-           front.processIdentifier != ProcessInfo.processInfo.processIdentifier {
-            return front
-        }
-        if QuickPastePanel.shared.isVisible { return QuickPastePanel.shared.targetApp }
-        return panel?.isVisible == true ? panelTarget : nil
-    }
-
     private func showPanel() {
         guard let button = statusItemController.statusItem?.button, !isPanelAnimating else { return }
         if let panel, panel.isVisible {
             panel.makeKeyAndOrderFront(nil)
             return
         }
-        panelTarget = previousApplication()
-        QuickPastePanel.shared.hide(restoreFocus: false)
+        let front = NSWorkspace.shared.frontmostApplication
+        panelTarget = front?.processIdentifier == ProcessInfo.processInfo.processIdentifier ? nil : front
         FrontmostAppInfo.shared.bundleID = panelTarget?.bundleIdentifier
         FrontmostAppInfo.shared.appName = panelTarget?.localizedName
 
@@ -329,16 +312,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             previousApp?.activate(options: .activateIgnoringOtherApps)
         }
         return true
-    }
-
-    func toggleQuickPaste() {
-        if QuickPastePanel.shared.isVisible {
-            QuickPastePanel.shared.hide()
-        } else {
-            let target = previousApplication()
-            if panel?.isVisible == true { hidePanel() }
-            QuickPastePanel.shared.show(clipboardManager: clipboardManager, target: target)
-        }
     }
 
     private func renderPreviewImages(to directory: String) {

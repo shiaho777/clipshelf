@@ -75,7 +75,6 @@ It is a local utility. No account is required. History stays on this Mac.
 ### Copy from history
 - Click an entry or select it and press Return to copy. Enable **App-aware Copy** in **Settings → General** to adapt the format for the app you used before opening the panel. For example, copying a URL from the panel while using Obsidian produces a Markdown link.
 - Turn this setting off to copy the saved content with its original rich text formatting.
-- Press `⌘⌥V` to open Quick Copy near the pointer.
 - For plain text, Option-click the entry or choose **Copy as Plain Text** from its context menu.
 
 ### Other

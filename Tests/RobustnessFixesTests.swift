@@ -10,25 +10,23 @@ final class RobustnessFixesTests: XCTestCase {
             .appendingPathComponent("hotkey-test-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }
 
-        let writer = JSONHotKeyStore(storageDirectory: directory)
-        try writer.saveMainHotKey(HotKeyConfig(keyCode: 11, modifiers: UInt32(controlKey | optionKey)))
-        try writer.saveQuickPasteHotKey(HotKeyConfig(keyCode: 13, modifiers: UInt32(controlKey)))
-
+        let store = JSONHotKeyStore(storageDirectory: directory)
+        let main = HotKeyConfig(keyCode: 11, modifiers: UInt32(controlKey | optionKey))
         let file = directory.appendingPathComponent("hotkeys.json")
-        var legacy = try JSONDecoder().decode([String: HotKeyConfig].self, from: Data(contentsOf: file))
-        legacy["queue"] = HotKeyConfig(keyCode: 12, modifiers: UInt32(shiftKey))
+        let legacy = [
+            "main": main,
+            "queue": HotKeyConfig(keyCode: 12, modifiers: UInt32(shiftKey)),
+            "quickPaste": HotKeyConfig(keyCode: 13, modifiers: UInt32(controlKey))
+        ]
         try JSONEncoder().encode(legacy).write(to: file)
-
-        let manager = HotKeyManager(storageDirectory: directory, hotKeyStore: writer)
-        XCTAssertEqual(manager.mainHotKey.keyCode, 11)
-        XCTAssertEqual(manager.quickPasteHotKey.keyCode, 13)
-
-        let reloaded = JSONHotKeyStore(storageDirectory: directory)
-        XCTAssertEqual(try reloaded.loadMainHotKey()?.keyCode, 11)
-        XCTAssertEqual(try reloaded.loadQuickPasteHotKey()?.keyCode, 13)
-        try reloaded.saveMainHotKey(manager.mainHotKey)
+        let manager = HotKeyManager(storageDirectory: directory, hotKeyStore: store)
+        XCTAssertEqual(manager.mainHotKey, main)
+        try store.saveMainHotKey(manager.mainHotKey)
         let saved = try JSONDecoder().decode([String: HotKeyConfig].self, from: Data(contentsOf: file))
-        XCTAssertEqual(Set(saved.keys), ["main", "quickPaste"])
+        XCTAssertEqual(saved, ["main": main])
+        XCTAssertEqual(try JSONHotKeyStore(storageDirectory: directory).loadMainHotKey(), main)
+        try JSONEncoder().encode(main).write(to: file)
+        XCTAssertEqual(try store.loadMainHotKey(), main)
     }
 
     func testInfiniteLoopIsQuarantinedWithoutBlockingLaterScripts() async {

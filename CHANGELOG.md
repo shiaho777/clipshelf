@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.4.3] - 2026-12-29
+
+### Changed
+- The separate Quick Copy panel and its default ⌘⌥V shortcut are removed. Open the main panel from the menu bar or press ⌘⇧V by default.
+- General settings now show a single Open Main Panel shortcut next to the startup and language controls. Previously customized main shortcuts are preserved.
+- Command-number shortcuts used by the retired panel are no longer handled. The main panel retains search, keyboard selection, preview, Add and multi-select.
+
 ## [1.4.2] - 2026-12-29
 
 ### Changed

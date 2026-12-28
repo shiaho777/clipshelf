@@ -19,7 +19,6 @@ struct HotKeyConfig: Codable, Equatable {
     var modifiers: UInt32
     
     static let defaultMain = HotKeyConfig(keyCode: 9, modifiers: UInt32(cmdKey | shiftKey))
-    static let defaultQuickPaste = HotKeyConfig(keyCode: 9, modifiers: UInt32(cmdKey | optionKey))
     
     var displayString: String {
         var parts: [String] = []
@@ -51,8 +50,6 @@ class HotKeyManager: ObservableObject {
     static let shared = HotKeyManager()
     static let mainHotKeySignature = OSType("CBMG".fourCharCodeValue)
     static let mainHotKeyID: UInt32 = 1
-    static let quickPasteHotKeySignature = OSType("CBQP".fourCharCodeValue)
-    static let quickPasteHotKeyID: UInt32 = 3
     
     @Published var mainHotKey: HotKeyConfig = .defaultMain {
         didSet {
@@ -64,24 +61,11 @@ class HotKeyManager: ObservableObject {
             saveConfig()
         }
     }
-    @Published var quickPasteHotKey: HotKeyConfig = .defaultQuickPaste {
-        didSet {
-            guard oldValue != quickPasteHotKey, !isRestoringFromStore else { return }
-            if !reregisterQuickPasteHotKey() {
-                quickPasteHotKey = oldValue
-                return
-            }
-            saveConfig()
-        }
-    }
     @Published private(set) var isMainHotKeyRegistered = true
-    @Published private(set) var isQuickPasteHotKeyRegistered = true
     
     private var mainHotKeyRef: EventHotKeyRef?
-    private var quickPasteHotKeyRef: EventHotKeyRef?
     private var isRestoringFromStore = false
     var onMainHotKey: (() -> Void)?
-    var onQuickPasteHotKey: (() -> Void)?
     var onRegistrationConflict: ((String) -> Void)?
     private let hotKeyStore: HotKeyStore
     private let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "ClipShelf", category: "HotKey")
@@ -103,9 +87,6 @@ class HotKeyManager: ObservableObject {
         do {
             if let config = try hotKeyStore.loadMainHotKey() {
                 mainHotKey = config
-            }
-            if let config = try hotKeyStore.loadQuickPasteHotKey() {
-                quickPasteHotKey = config
             }
         } catch {
             logger.error("Failed to load hotkey config: \(error.localizedDescription)")
@@ -137,35 +118,9 @@ class HotKeyManager: ObservableObject {
         return registerMainHotKey()
     }
     
-    @discardableResult
-    func registerQuickPasteHotKey() -> Bool {
-        var hotKeyID = EventHotKeyID()
-        hotKeyID.signature = Self.quickPasteHotKeySignature
-        hotKeyID.id = Self.quickPasteHotKeyID
-
-        let status = RegisterEventHotKey(quickPasteHotKey.keyCode, quickPasteHotKey.modifiers, hotKeyID, GetApplicationEventTarget(), 0, &quickPasteHotKeyRef)
-        let success = (status == noErr) && quickPasteHotKeyRef != nil
-        isQuickPasteHotKeyRegistered = success
-        if !success {
-            logger.error("Failed to register quick-paste hotkey (status: \(status, privacy: .public))")
-            onRegistrationConflict?(quickPasteHotKey.displayString)
-        }
-        return success
-    }
-
-    @discardableResult
-    func reregisterQuickPasteHotKey() -> Bool {
-        if let ref = quickPasteHotKeyRef {
-            UnregisterEventHotKey(ref)
-            quickPasteHotKeyRef = nil
-        }
-        return registerQuickPasteHotKey()
-    }
-    
     private func saveConfig() {
         do {
             _ = try hotKeyStore.saveMainHotKey(mainHotKey)
-            _ = try hotKeyStore.saveQuickPasteHotKey(quickPasteHotKey)
         } catch {
             logger.error("Failed to save hotkey config: \(error.localizedDescription)")
         }
@@ -174,12 +129,11 @@ class HotKeyManager: ObservableObject {
 
 struct HotKeyRecorderView: View {
     @Binding var hotKey: HotKeyConfig
-    var label: String = "hotkey.main"
     @State private var isRecording = false
     @ObservedObject var lang = LanguageManager.shared
     
     var body: some View {
-        SettingsRow(label: lang.l(label)) {
+        SettingsRow(label: lang.l("hotkey.main"), icon: "keyboard") {
             Button(action: { isRecording.toggle() }) {
                 Text(isRecording ? lang.l("hotkey.recording") : hotKey.displayString)
                     .frame(minWidth: 80)

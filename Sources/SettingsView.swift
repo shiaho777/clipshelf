@@ -63,13 +63,10 @@ struct SettingsGeneralSectionPanel: View {
                     .labelsHidden()
                     .fixedSize()
                 }
+                HotKeyRecorderView(hotKey: $hotKeyManager.mainHotKey)
             }
             .onAppear {
                 settingsVM.loadLaunchAtLoginPreferenceIfNeeded()
-            }
-            SettingsCard(title: lang.l("settings.hotkeys.section"), icon: "keyboard") {
-                HotKeyRecorderView(hotKey: $hotKeyManager.mainHotKey)
-                HotKeyRecorderView(hotKey: $hotKeyManager.quickPasteHotKey, label: "hotkey.quickPaste")
             }
             SettingsCard(title: lang.l("settings.history.section"), icon: "clock.arrow.circlepath") {
                 SettingsRow(label: lang.l("settings.maxHistory"), controlWidth: pickerWidth) {
