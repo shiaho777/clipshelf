@@ -62,8 +62,8 @@ final class SemanticSearchService {
     }
 
     func semanticSearch(query: String,
-                        embeddings: [UUID: [Float32]],
-                        itemByID: [UUID: ClipboardItem],
+                        embeddings: [UUID: ClipboardVector],
+                        itemByID: ClipboardItemLookup,
                         limit: Int = 20) -> [ClipboardItem] {
         guard isAvailable, !query.isEmpty, !embeddings.isEmpty else { return [] }
 
@@ -75,8 +75,7 @@ final class SemanticSearchService {
 
         for (id, vec) in embeddings {
             guard let item = itemByID[id] else { continue }
-            guard vec.count == queryVec.count else { continue }
-            let score = cosineSimilarity(queryVec, queryNorm, vec)
+            let score = vec.withValues { cosineSimilarity(queryVec, queryNorm, $0) }
             if score > 0.35 { scored.append((item, score)) }
         }
 
@@ -134,10 +133,13 @@ final class SemanticSearchService {
     }
 
     private func cosineSimilarity(_ a: [Float32], _ aNorm: Float32,
-                                  _ b: [Float32]) -> Float32 {
+                                  _ b: UnsafeBufferPointer<Float32>) -> Float32 {
+        guard b.count == a.count, let base = b.baseAddress else { return 0 }
         var dot: Float32 = 0
-        vDSP_dotpr(a, 1, b, 1, &dot, vDSP_Length(a.count))
-        let bNorm = l2Norm(b)
+        var square: Float32 = 0
+        vDSP_dotpr(a, 1, base, 1, &dot, vDSP_Length(a.count))
+        vDSP_svesq(base, 1, &square, vDSP_Length(b.count))
+        let bNorm = sqrt(square)
         let denom = aNorm * bNorm
         return denom > 1e-6 ? dot / denom : 0
     }

@@ -304,6 +304,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             self.clipboardManager.cleanupOldItems()
         }
 
+        if panel == nil { clipboardManager.prefetchThumbnails(for: clipboardManager.items) }
         let panel = self.panel ?? autoreleasepool { makePanel() }
         self.panel = panel
         let buttonRect = button.window?.convertToScreen(button.convert(button.bounds, to: nil)) ?? .zero
@@ -316,19 +317,12 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         panel.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
 
-        let originalFrame = panel.frame
-        let shrunkFrame = NSRect(
-            x: originalFrame.midX - originalFrame.width * 0.48,
-            y: originalFrame.maxY - originalFrame.height * 0.96,
-            width: originalFrame.width * 0.96,
-            height: originalFrame.height * 0.96
-        )
-        panel.setFrame(shrunkFrame, display: false)
+        panel.contentView?.layoutSubtreeIfNeeded()
+        panel.animateClipboardContent(appearing: true)
         NSAnimationContext.runAnimationGroup { ctx in
             ctx.duration = 0.18
             ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
             panel.animator().alphaValue = 1
-            panel.animator().setFrame(originalFrame, display: true)
         }
 
         if let clickMonitor { NSEvent.removeMonitor(clickMonitor) }
@@ -359,18 +353,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             NSEvent.removeMonitor(monitor)
             clickMonitor = nil
         }
-        let originalFrame = panel.frame
-        let shrunkFrame = NSRect(
-            x: originalFrame.midX - originalFrame.width * 0.48,
-            y: originalFrame.maxY - originalFrame.height * 0.94,
-            width: originalFrame.width * 0.96,
-            height: originalFrame.height * 0.94
-        )
+        panel.animateClipboardContent(appearing: false)
         NSAnimationContext.runAnimationGroup({ ctx in
             ctx.duration = 0.12
             ctx.timingFunction = CAMediaTimingFunction(name: .easeIn)
             panel.animator().alphaValue = 0
-            panel.animator().setFrame(shrunkFrame, display: true)
         }, completionHandler: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self else { return }
@@ -380,7 +367,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 self.isPanelAnimating = false
                 self.releaseHiddenPanel()
                 if self.panel != nil {
-                    panel.setFrame(originalFrame, display: false)
                     panel.alphaValue = 1
                 }
             }

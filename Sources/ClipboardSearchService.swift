@@ -5,9 +5,9 @@ enum ClipboardSearchService {
     private static let logger = Logger(subsystem: "ClipShelf", category: "Search")
 
     struct Snapshot: Sendable {
-        let items: [ClipboardItem]
-        let itemByID: [UUID: ClipboardItem]
-        let embeddingCache: [UUID: [Float32]]
+        var items: [ClipboardItem] { itemByID.items }
+        let itemByID: ClipboardItemLookup
+        let embeddingCache: [UUID: ClipboardVector]
         let deletedIDs: Set<UUID>
         let store: ClipboardHistoryStore
         var pendingUseCounts: [UUID: Int] = [:]
@@ -33,7 +33,9 @@ enum ClipboardSearchService {
             for offset in stride(from: 0, to: ids.count, by: batchSize) {
                 if Task.isCancelled { break }
                 let batch = ids[offset..<min(offset + batchSize, ids.count)]
-                let missing = batch.filter { itemByID[$0] == nil && !deletedIDs.contains($0) }
+                let missing = batch.filter {
+                    itemByID.offsets[$0] == nil && itemByID.additional[$0] == nil && !deletedIDs.contains($0)
+                }
                 let loaded: [UUID: ClipboardItem]
                 if missing.isEmpty {
                     loaded = [:]
@@ -59,8 +61,10 @@ enum ClipboardSearchService {
         }
     }
 
-    static func inBackground<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
-        let task = Task.detached(priority: .userInitiated, operation: work)
+    static func inBackground<T: Sendable>(
+        priority: TaskPriority = .userInitiated, _ work: @escaping @Sendable () -> T
+    ) async -> T {
+        let task = Task.detached(priority: priority, operation: work)
         return await withTaskCancellationHandler {
             await task.value
         } onCancel: {
@@ -114,7 +118,7 @@ enum ClipboardSearchService {
         var ranking = FuzzySearch.Ranking<UUID>(parsed: parsed, limit: limit)
         func consider(_ candidate: ClipboardItem) -> Bool {
             if Task.isCancelled { return false }
-            let item = snapshot.applyingPendingCount(to: snapshot.itemByID[candidate.id] ?? candidate)
+            let item = snapshot.applyingPendingCount(to: candidate)
             guard eligible(item) else { return true }
             if exactIDs.contains(item.id) {
                 accepted.insert(item.id)
@@ -124,18 +128,22 @@ enum ClipboardSearchService {
             return !ranking.isComplete
         }
 
-        var excluded = snapshot.deletedIDs
-        excluded.reserveCapacity(excluded.count + snapshot.items.count)
         for item in snapshot.items {
-            excluded.insert(item.id)
             if !consider(item) { break }
         }
         if !ranking.isComplete && !Task.isCancelled {
+            func considerStored(_ item: ClipboardItem) -> Bool {
+                consider(snapshot.itemByID.additional[item.id] ?? item)
+            }
             do {
-                if let store = snapshot.store as? SQLiteHistoryStore, predicate == nil {
-                    try store.visitSearchCandidates(excluding: excluded, rankingFor: parsed, consider)
+                if let store = snapshot.store as? SQLiteHistoryStore {
+                    try store.visitSearchCandidates(
+                        excluding: snapshot.deletedIDs, hotOffsets: snapshot.itemByID.offsets,
+                        rankingFor: predicate == nil ? parsed : nil, considerStored
+                    )
                 } else {
-                    try snapshot.store.visitSearchCandidates(excluding: excluded, consider)
+                    let excluded = snapshot.deletedIDs.union(snapshot.itemByID.offsets.keys)
+                    try snapshot.store.visitSearchCandidates(excluding: excluded, considerStored)
                 }
             } catch {
                 logger.error("History scan failed: \(error.localizedDescription)")

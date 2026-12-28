@@ -167,6 +167,33 @@ final class ClipboardManagerTests: XCTestCase {
         XCTAssertFalse(try store.saveItems([stale, replacement]))
     }
 
+    func testSearchLookupStoresOnlyPositionsAndKeepsPreviousVersions() throws {
+        let manager = makeManager()
+        let pin = manager.addTextItem(content: "pin", autoPin: true)
+        let original = manager.addTextItem(content: "original")
+        let more = (0..<70).map { manager.addTextItem(content: "later \($0)") }
+        let before = manager.searchSnapshot()
+        XCTAssertTrue(before.itemByID.additional.isEmpty)
+        XCTAssertEqual(before.itemByID.offsets.count, before.items.count)
+        XCTAssertEqual(before.itemByID[pin.id], pin)
+        XCTAssertEqual(before.itemByID[original.id], original)
+        XCTAssertNotNil(manager.updateItemContent(original, newContent: "updated"))
+        manager.deleteItem(more[69])
+        manager.deleteItem(more[50])
+        manager.addTextItem(content: "original")
+        XCTAssertEqual(manager.item(byID: original.id)?.content, "updated")
+        XCTAssertEqual(before.itemByID[original.id], original)
+        XCTAssertEqual(before.itemByID[more[50].id], more[50])
+        manager.togglePin(original)
+        let after = manager.searchSnapshot()
+        XCTAssertNil(after.itemByID[more[50].id])
+        XCTAssertTrue(after.itemByID.additional.isEmpty)
+        for (position, item) in after.items.enumerated() {
+            XCTAssertEqual(after.itemByID.index(for: item.id), position)
+            XCTAssertEqual(after.itemByID[item.id], item)
+        }
+    }
+
     func testMixedPinnedAndRecentChangesPreserveIndexAndUseCounts() throws {
         let manager = makeManager()
         let pin = manager.addTextItem(content: "fixed", autoPin: true)

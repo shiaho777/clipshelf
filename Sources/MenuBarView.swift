@@ -280,7 +280,6 @@ struct MenuBarView: View {
                 HistoryRowSlot {
                     historyRow(index: index, item: item)
                 }
-                .id(item.id)
             }
             if search.page.hasMore {
                 Button(action: loadMoreItems) {
@@ -688,9 +687,7 @@ struct MenuBarView: View {
                 unlockedItemIDs = []
             }
             cachedAppFilters = ClipboardPanelSearch.appFilters(from: clipboardManager.items)
-            if lastRevision == nil && search.page.totalCount == clipboardManager.items.count {
-                clipboardManager.prefetchThumbnails(for: filteredItems)
-            } else {
+            if lastRevision != nil || search.page.totalCount != clipboardManager.items.count {
                 updateFilteredItems(reset: true)
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {

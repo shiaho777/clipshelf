@@ -295,7 +295,7 @@ struct ClipboardItemRow: View {
                     }
                 }
             } else if item.type == .fileURL {
-                let paths = item.filePaths
+                let paths = filePaths.isEmpty ? item.filePaths : filePaths
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 5) {
                         Image(systemName: item.isScreenshot ? "camera.viewfinder" : "folder.fill")
@@ -382,7 +382,7 @@ struct ClipboardItemRow: View {
                         }
                         if item.type == .fileURL {
                             rowActionButton(icon: "folder", color: .orange.opacity(0.7)) {
-                                if let first = item.filePaths.first {
+                                if let first = filePaths.first ?? item.filePaths.first {
                                     NSWorkspace.shared.selectFile(first, inFileViewerRootedAtPath: "")
                                 }
                             }
@@ -503,7 +503,7 @@ struct ClipboardItemRow: View {
             }
             if item.type == .fileURL {
                 Button {
-                    if let first = item.filePaths.first {
+                    if let first = filePaths.first ?? item.filePaths.first {
                         NSWorkspace.shared.selectFile(first, inFileViewerRootedAtPath: "")
                     }
                 } label: {
@@ -561,7 +561,11 @@ struct ClipboardItemRow: View {
                 await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
                 return
             }
-            guard item.type == .image, loadedImage == nil, cachedRowThumbnail == nil, image == nil else { return }
+            guard item.type == .image, loadedImage == nil, image == nil else { return }
+            if let cachedRowThumbnail {
+                loadedImage = cachedRowThumbnail
+                return
+            }
             guard let fileName = imageURL?.lastPathComponent ?? item.imageFileName else { return }
             let task = Task.detached(priority: .utility) { () -> Data? in
                 guard !Task.isCancelled else { return nil }

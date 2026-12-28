@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.3.10] - 2026-12-29
+
+### Changed
+- Panel animations no longer resize the list on every frame. The first page prepares thumbnails earlier and reuses decoded images during rapid scrolling.
+- Search shares the recent history array and keeps positions in its ID index. Numeric and Chinese queries skip more impossible matches before ranking.
+- Persisted, non-sensitive semantic vectors can use read-only mappings without reducing precision. In two synthetic runs with 5,000 entries and three panel cycles, memory after closing fell from about 24.9 MiB to 22.3–22.4 MiB. Results depend on the workload.
+
 ## [1.3.9] - 2026-12-29
 
 ### Changed

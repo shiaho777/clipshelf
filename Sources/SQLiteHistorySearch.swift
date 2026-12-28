@@ -133,7 +133,7 @@ extension SQLiteHistoryStore {
     }
 
     func visitSearchCandidates(
-        excluding ids: Set<UUID>, rankingFor query: FuzzySearch.ParsedQuery?,
+        excluding ids: Set<UUID>, hotOffsets: [UUID: Int] = [:], rankingFor query: FuzzySearch.ParsedQuery?,
         _ visit: (ClipboardItem) -> Bool
     ) throws {
         try withSearchDatabase { db in
@@ -172,7 +172,7 @@ extension SQLiteHistoryStore {
                     throw StoreError.queryFailed(String(cString: sqlite3_errmsg(db)))
                 }
                 guard let raw = columnText(stmt, 0), let id = UUID(uuidString: raw),
-                      !ids.contains(id), let item = readRow(stmt, knownID: id) else { continue }
+                      hotOffsets[id] == nil, !ids.contains(id), let item = readRow(stmt, knownID: id) else { continue }
                 if !visit(item) { break }
             }
         }

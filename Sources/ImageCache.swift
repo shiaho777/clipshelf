@@ -113,14 +113,7 @@ class ImageCache {
         if let cached = thumbnailCache.object(forKey: cacheKey) {
             return cached
         }
-        guard let data = dataLoader(),
-              let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
-              let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, [
-                kCGImageSourceCreateThumbnailFromImageAlways: true,
-                kCGImageSourceShouldCacheImmediately: true,
-                kCGImageSourceCreateThumbnailWithTransform: true,
-                kCGImageSourceThumbnailMaxPixelSize: maxPixelSize
-              ] as CFDictionary) else { return nil }
+        guard let data = dataLoader(), let cgImage = decodedThumbnail(data, maxPixelSize: maxPixelSize) else { return nil }
         let image = NSImage(cgImage: cgImage, size: NSSize(width: cgImage.width, height: cgImage.height))
         lock.withLock {
             thumbnailSizes.insert(maxPixelSize)
@@ -143,7 +136,7 @@ class ImageCache {
         }
         guard owner else {
             load.done.wait()
-            return load.data ?? makeThumbnailData(maxPixelSize: maxPixelSize, dataLoader: dataLoader)
+            return load.data ?? makeThumbnailData(maxPixelSize: maxPixelSize, dataLoader: dataLoader)?.data
         }
         defer {
             lock.withLock { thumbnailLoads[key] = nil }
@@ -154,36 +147,51 @@ class ImageCache {
             return load.data
         }
         let diskData = loadThumbnailDataFromDisk(fileName: fileName, maxPixelSize: maxPixelSize)
-        guard let result = diskData ?? makeThumbnailData(maxPixelSize: maxPixelSize, dataLoader: dataLoader) else {
+        let result: Data
+        let bitmap: CGImage
+        let shouldPersist: Bool
+        if let diskData, let image = decodedThumbnail(diskData, maxPixelSize: maxPixelSize) {
+            result = diskData
+            bitmap = image
+            shouldPersist = false
+        } else if let thumbnail = makeThumbnailData(maxPixelSize: maxPixelSize, dataLoader: dataLoader) {
+            (result, bitmap) = thumbnail
+            shouldPersist = true
+        } else {
             return nil
         }
+        let image = NSImage(cgImage: bitmap, size: NSSize(width: bitmap.width, height: bitmap.height))
         load.data = result
         let shouldSave = lock.withLock {
             guard thumbnailGeneration == generation else { return false }
             thumbnailSizes.insert(maxPixelSize)
             thumbnailDataCache.setObject(result as NSData, forKey: cacheKey, cost: result.count)
-            return diskData == nil
+            thumbnailCache.setObject(image, forKey: cacheKey, cost: bitmap.bytesPerRow * bitmap.height)
+            return shouldPersist
         }
         if shouldSave { saveThumbnailDataToDisk(result, fileName: fileName, maxPixelSize: maxPixelSize) }
         return result
     }
 
-    private func makeThumbnailData(maxPixelSize: Int, dataLoader: () -> Data?) -> Data? {
-        guard let data = dataLoader(),
-              let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
-              let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, [
-                kCGImageSourceCreateThumbnailFromImageAlways: true,
-                kCGImageSourceShouldCacheImmediately: true,
-                kCGImageSourceCreateThumbnailWithTransform: true,
-                kCGImageSourceThumbnailMaxPixelSize: maxPixelSize
-              ] as CFDictionary) else { return nil }
+    private func decodedThumbnail(_ data: Data, maxPixelSize: Int) -> CGImage? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize
+        ] as CFDictionary)
+    }
+
+    private func makeThumbnailData(maxPixelSize: Int, dataLoader: () -> Data?) -> (data: Data, bitmap: CGImage)? {
+        guard let data = dataLoader(), let cgImage = decodedThumbnail(data, maxPixelSize: maxPixelSize) else { return nil }
         let output = NSMutableData()
         guard let destination = CGImageDestinationCreateWithData(output, "public.png" as CFString, 1, nil) else {
             return nil
         }
         CGImageDestinationAddImage(destination, cgImage, nil)
         guard CGImageDestinationFinalize(destination) else { return nil }
-        return output as Data
+        return (output as Data, cgImage)
     }
 
     func cachedThumbnail(for fileName: String, maxPixelSize: Int) -> NSImage? {

@@ -8,7 +8,10 @@ final class HistorySearchCoverageTests: XCTestCase {
         items: [ClipboardItem], store: ClipboardHistoryStore, deleted: Set<UUID> = []
     ) -> ClipboardSearchService.Snapshot {
         .init(
-            items: items, itemByID: Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0) }),
+            itemByID: ClipboardItemLookup(
+                items: items, offsets: Dictionary(uniqueKeysWithValues: items.enumerated().map { ($1.id, $0) }),
+                headShift: 0, additional: [:]
+            ),
             embeddingCache: [:], deletedIDs: deleted, store: store
         )
     }

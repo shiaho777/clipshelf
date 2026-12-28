@@ -97,6 +97,7 @@ enum FuzzySearch {
         private let parsed: ParsedQuery
         private let scalars: [[Unicode.Scalar]]
         private let tokenBytes: [[UInt8]]
+        private let requiredUncasedBytes: [UInt8]
         private let limit: Int?
         private var heap: ScoreHeap<Value>
         private var matches = 0
@@ -106,6 +107,11 @@ enum FuzzySearch {
             self.parsed = parsed
             self.scalars = parsed.textTokens.map { Array($0.unicodeScalars) }
             self.tokenBytes = parsed.textTokens.map { Array($0.utf8) }
+            self.requiredUncasedBytes = parsed.textTokens.map { token in
+                token.unicodeScalars.filter {
+                    (48...57).contains($0.value) || (0x3400...0x4DBF).contains($0.value) || (0x4E00...0x9FFF).contains($0.value)
+                }.flatMap { $0.utf8 }
+            }.max(by: { $0.count < $1.count }) ?? []
             self.limit = limit
             self.heap = ScoreHeap(limit: limit)
         }
@@ -132,6 +138,10 @@ enum FuzzySearch {
             let score: Int
             if parsed.hasTextQuery {
                 let original = item.type == .image ? (item.ocrText ?? "") : item.content
+                if !requiredUncasedBytes.isEmpty,
+                   original.utf8.withContiguousStorageIfAvailable({ containsSubsequence(requiredUncasedBytes, in: $0) }) == false {
+                    return
+                }
                 let lower = original.lowercased()
                 if lower.utf8.count >= 96,
                    lower.utf8.withContiguousStorageIfAvailable({ bytes in

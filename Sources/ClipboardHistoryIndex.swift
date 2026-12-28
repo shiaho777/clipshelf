@@ -5,18 +5,40 @@ struct ClipboardContentIndexKey: Hashable {
     let content: ClipboardText
 }
 
+struct ClipboardItemLookup: Sendable {
+    let items: [ClipboardItem]
+    let offsets: [UUID: Int]
+    let headShift: Int
+    let additional: [UUID: ClipboardItem]
+
+    var count: Int { offsets.count + additional.count }
+
+    func index(for id: UUID) -> Int? {
+        guard let offset = offsets[id] else { return nil }
+        let shifted = offset + headShift
+        if items.indices.contains(shifted), items[shifted].id == id { return shifted }
+        if shifted != offset, items.indices.contains(offset), items[offset].id == id { return offset }
+        return nil
+    }
+
+    subscript(id: UUID) -> ClipboardItem? {
+        if let position = index(for: id) { return items[position] }
+        return additional[id]
+    }
+}
+
 @MainActor
 final class ClipboardHistoryIndex {
     private var offsets: [UUID: Int] = [:]
     private var headShift = 0
-    private(set) var itemByID: [UUID: ClipboardItem] = [:]
+    private(set) var additional: [UUID: ClipboardItem] = [:]
     private(set) var unpinnedIDsByContentKey: [ClipboardContentIndexKey: Set<UUID>] = [:]
     private(set) var unpinnedImageIDsByHash: [String: Set<UUID>] = [:]
     private(set) var imageFileReferenceCounts: [String: Int] = [:]
 
     func rebuild(from items: [ClipboardItem]) {
         offsets.removeAll(keepingCapacity: true)
-        itemByID.removeAll(keepingCapacity: true)
+        additional.removeAll()
         unpinnedIDsByContentKey.removeAll(keepingCapacity: true)
         unpinnedImageIDsByHash.removeAll(keepingCapacity: true)
         imageFileReferenceCounts.removeAll(keepingCapacity: true)
@@ -33,11 +55,14 @@ final class ClipboardHistoryIndex {
         for (index, item) in items.enumerated() { offsets[item.id] = index }
     }
 
+    func lookup(in items: [ClipboardItem]) -> ClipboardItemLookup {
+        ClipboardItemLookup(items: items, offsets: offsets, headShift: headShift, additional: additional)
+    }
+
     func index(for id: UUID, items: [ClipboardItem]) -> Int? {
-        guard let offset = offsets[id], let item = itemByID[id] else { return nil }
-        let position = item.isPinned ? offset : offset + headShift
-        if items.indices.contains(position), items[position].id == id { return position }
-        rebuild(from: items)
+        let position = lookup(in: items).index(for: id)
+        if position != nil || offsets[id] == nil { return position }
+        rebuildPositions(items)
         return offsets[id]
     }
 
@@ -52,10 +77,10 @@ final class ClipboardHistoryIndex {
         }
     }
 
-    func remove(ids: Set<UUID>) {
-        guard !ids.isEmpty else { return }
-        for id in ids {
-            guard let item = itemByID.removeValue(forKey: id), offsets.removeValue(forKey: id) != nil else { continue }
+    func remove(_ removed: [ClipboardItem]) {
+        for item in removed {
+            additional.removeValue(forKey: item.id)
+            guard offsets.removeValue(forKey: item.id) != nil else { continue }
             removeUnpinnedLookup(item)
             if let fileName = item.imageFileName,
                let count = imageFileReferenceCounts[fileName] {
@@ -78,26 +103,30 @@ final class ClipboardHistoryIndex {
         addToLookups(item)
     }
 
-    func update(_ item: ClipboardItem, at index: Int) {
-        remove(ids: [item.id])
-        offsets[item.id] = item.isPinned ? index : index - headShift
-        addToLookups(item)
-    }
-
     private func addToLookups(_ item: ClipboardItem) {
-        itemByID[item.id] = item
+        additional.removeValue(forKey: item.id)
         indexUnpinnedLookup(item)
         if let fileName = item.imageFileName {
             imageFileReferenceCounts[fileName, default: 0] += 1
         }
     }
 
-    func setItem(_ item: ClipboardItem) {
-        itemByID[item.id] = item
+    func replaceText(of previous: ClipboardItem, with edited: ClipboardItem) {
+        removeUnpinnedLookup(previous)
+        indexUnpinnedLookup(edited)
+    }
+
+    func setAdditional(_ item: ClipboardItem) {
+        guard offsets[item.id] == nil else { return }
+        additional[item.id] = item
+    }
+
+    func discardAdditional(_ id: UUID) {
+        additional[id] = nil
     }
 
     func setUseCount(_ useCount: Int, for id: UUID) {
-        itemByID[id]?.useCount = useCount
+        additional[id]?.useCount = useCount
     }
 
     func hasOtherImageReferences(for fileName: String?) -> Bool {
