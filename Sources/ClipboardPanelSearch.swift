@@ -99,6 +99,14 @@ final class ClipboardPanelSearch: ObservableObject {
         return Page(items: page.items, hasMore: page.hasMore, totalCount: items.count, highlighter: nil)
     }
 
+    func reveal(_ id: UUID, in items: [ClipboardItem]) -> Int? {
+        cancel()
+        let index = items.firstIndex { $0.id == id }
+        visibleCount = max(Self.renderPageSize, (index ?? 0) + 1)
+        page = Self.recentPage(items, limit: visibleCount)
+        return index
+    }
+
     func dismiss() {
         cancel()
         visibleCount = Self.renderPageSize

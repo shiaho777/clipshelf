@@ -735,7 +735,10 @@ struct TimeAgoText: View {
     @State private var now = Date()
 
     var body: some View {
-        Text(Self.formatter(for: language).localizedString(for: date, relativeTo: now))
+        let label = abs(now.timeIntervalSince(date)) < 1
+            ? LanguageManager.shared.l("time.justNow")
+            : Self.formatter(for: language).localizedString(for: date, relativeTo: now)
+        Text(label)
             .font(.system(size: 11))
             .foregroundStyle(.secondary)
             .onReceive(TimeTickPublisher.shared.publisher) { newNow in

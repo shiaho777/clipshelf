@@ -18,21 +18,23 @@ final class ClipboardIngestPipeline {
         let previous = tail
         let task = Task { @MainActor [weak self] in
             _ = await previous?.value
-            guard let self else { return }
-            let result = await self.ruleEngine.process(content)
-            switch result {
-            case .store(let c):
-                self.onStore(c, false, nil, false)
-            case .storeSensitive(let c, let ttl, let pin):
-                let expiry = ttl.map { Date().addingTimeInterval(Double($0)) }
-                self.onStore(c, true, expiry, pin)
-            case .discard:
-                return
-            case .pin(let c):
-                self.onStore(c, false, nil, true)
-            }
+            guard let self, let record = await self.resolve(content) else { return }
+            self.onStore(record.content, record.sensitive, record.expiry, record.pin)
         }
         tail = task
+    }
+
+    func resolve(_ content: CapturedContent) async -> (content: CapturedContent, sensitive: Bool, expiry: Date?, pin: Bool)? {
+        switch await ruleEngine.process(content) {
+        case .store(let result):
+            return (result, false, nil, false)
+        case .storeSensitive(let result, let ttl, let pin):
+            return (result, true, ttl.map { Date().addingTimeInterval(Double($0)) }, pin)
+        case .discard:
+            return nil
+        case .pin(let result):
+            return (result, false, nil, true)
+        }
     }
 
     func drain(timeout: TimeInterval = 2.0) async {

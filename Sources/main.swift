@@ -18,8 +18,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var clipboardManager: ClipboardManager!
     let hotKeyManager = HotKeyManager.shared
     var pasteQueue: PasteQueue!
-    var snippetManager: SnippetManager!
-    var snippetExpansionMonitor: SnippetExpansionMonitor?
     private var panelTarget: NSRunningApplication?
 #if canImport(Sparkle)
     private let updaterController = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: nil, userDriverDelegate: nil)
@@ -55,7 +53,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         clipboardManager = ClipboardManager()
         restoreLaunchAtLoginIfNeeded()
         pasteQueue = PasteQueue.shared
-        snippetManager = SnippetManager()
         checkAccessibilityPermission()
         
         statusItemController.install(target: self, action: #selector(togglePanel))
@@ -79,33 +76,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         
         registerGlobalHotKey()
-
-        if UserDefaults.standard.object(forKey: "snippetExpansionEnabled") == nil {
-            UserDefaults.standard.set(true, forKey: "snippetExpansionEnabled")
-        }
-        let expansionEnabled = NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
-            .map { _ in UserDefaults.standard.bool(forKey: "snippetExpansionEnabled") }
-            .prepend(UserDefaults.standard.bool(forKey: "snippetExpansionEnabled"))
-            .removeDuplicates()
-        snippetManager.$snippets
-            .map(SnippetExpansionMonitor.hasShortcut)
-            .removeDuplicates()
-            .combineLatest(expansionEnabled)
-            .map { $0 && $1 }
-            .removeDuplicates()
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] needed in
-                guard let self else { return }
-                if needed {
-                    let monitor = SnippetExpansionMonitor(snippetManager: self.snippetManager)
-                    self.snippetExpansionMonitor = monitor
-                    monitor.start()
-                } else {
-                    self.snippetExpansionMonitor?.stop()
-                    self.snippetExpansionMonitor = nil
-                }
-            }
-            .store(in: &cancellables)
 
         queueObserver = NotificationCenter.default.addObserver(
             forName: .init("PasteQueueChanged"), object: nil, queue: .main
@@ -152,11 +122,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
     
-    func applicationDidBecomeActive(_ notification: Notification) {
-        guard let monitor = snippetExpansionMonitor, !monitor.isActive, AXIsProcessTrusted() else { return }
-        monitor.start()
-    }
-
     private func makePanel() -> FloatingPanel {
         let savedSize = loadPanelSize()
         let panel = FloatingPanel(
@@ -182,7 +147,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let hostingView = NSHostingView(
             rootView: MenuBarView(
                 clipboardManager: clipboardManager,
-                snippetManager: snippetManager,
                 onPaste: { [weak self] item, plain in
                     self?.pasteFromPanel(item, asPlainText: plain) ?? false
                 },
@@ -478,7 +442,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
         }
         render(
-            MenuBarView(clipboardManager: clipboardManager, snippetManager: snippetManager),
+            MenuBarView(clipboardManager: clipboardManager),
             size: NSSize(width: 340, height: 520),
             name: "preview-history.png"
         )
@@ -488,7 +452,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             name: "preview-onboarding.png"
         )
         render(
-            SettingsEmbeddedView(clipboardManager: clipboardManager, snippetManager: snippetManager, onBack: {}),
+            SettingsEmbeddedView(clipboardManager: clipboardManager, onBack: {}),
             size: NSSize(width: 340, height: 520),
             name: "preview-settings.png"
         )

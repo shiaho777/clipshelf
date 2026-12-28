@@ -3,13 +3,12 @@ import AppKit
 
 struct SettingsView: View {
     @ObservedObject var clipboardManager: ClipboardManager
-    @ObservedObject var snippetManager: SnippetManager
     let section: Int
 
     var body: some View {
         switch section {
         case 0:
-            SettingsGeneralSectionPanel(clipboardManager: clipboardManager, snippetManager: snippetManager)
+            SettingsGeneralSectionPanel(clipboardManager: clipboardManager)
         case 1:
             SettingsRulesSectionPanel(clipboardManager: clipboardManager)
         case 2:
@@ -22,12 +21,9 @@ struct SettingsView: View {
 
 struct SettingsGeneralSectionPanel: View {
     @ObservedObject var clipboardManager: ClipboardManager
-    @ObservedObject var snippetManager: SnippetManager
     @ObservedObject private var lang = LanguageManager.shared
     @ObservedObject private var hotKeyManager = HotKeyManager.shared
     @StateObject private var settingsVM = SettingsViewModel()
-    @State private var accessibilityTrusted = AXIsProcessTrusted()
-    @AppStorage("snippetExpansionEnabled") private var expansionEnabled = false
 
     private let historyLimits = [500, 1000, 10_000, 50_000, 100_000, 0]
     private let hotWindowLimits = [500, 1_000, 2_000, 5_000, 10_000]
@@ -107,28 +103,6 @@ struct SettingsGeneralSectionPanel: View {
                             caption: lang.l("settings.smartPaste.description")) {
                     Toggle("", isOn: $clipboardManager.smartPasteEnabled)
                         .labelsHidden()
-                }
-            }
-            SettingsCard(title: lang.l("snippets.title"), icon: "text.quote") {
-                SettingsRow(label: lang.l("settings.snippetExpansion"),
-                            caption: lang.l("settings.snippetExpansion.description")) {
-                    Toggle("", isOn: $expansionEnabled)
-                    .labelsHidden()
-                }
-                if expansionEnabled && !accessibilityTrusted {
-                    HStack(spacing: DesignSystem.Spacing.sm) {
-                        Text(lang.l("snippet.accessibilityRequired"))
-                            .font(.system(size: DesignSystem.FontSize.caption))
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        Button(lang.l("snippet.openPrivacy")) {
-                            NSWorkspace.shared.open(
-                                URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!
-                            )
-                        }
-                        .font(.system(size: DesignSystem.FontSize.caption))
-                    }
-                    .padding(.horizontal, 14)
                 }
             }
         }

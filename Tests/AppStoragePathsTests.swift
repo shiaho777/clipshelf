@@ -35,12 +35,12 @@ final class AppStoragePathsTests: XCTestCase {
 
         try Data("keep".utf8).write(to: destination.appendingPathComponent("prefs.json"))
         try Data("old".utf8).write(to: legacy.appendingPathComponent("prefs.json"))
-        try Data("snippets".utf8).write(to: legacy.appendingPathComponent("snippets.json"))
+        try Data("rules".utf8).write(to: legacy.appendingPathComponent("rules.json"))
 
         AppStoragePaths.migrateLegacyDirectoryIfNeeded(to: destination)
 
         let prefs = try String(contentsOf: destination.appendingPathComponent("prefs.json"), encoding: .utf8)
         XCTAssertEqual(prefs, "keep")
-        XCTAssertTrue(FileManager.default.fileExists(atPath: destination.appendingPathComponent("snippets.json").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: destination.appendingPathComponent("rules.json").path))
     }
 }

@@ -48,6 +48,20 @@ enum PopupPlacement {
 private final class PopupPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if super.performKeyEquivalent(with: event) { return true }
+        guard event.modifierFlags.intersection([.command, .option, .shift, .control]) == .command,
+              let editor = firstResponder as? NSTextView, editor.isEditable, !editor.hasMarkedText() else { return false }
+        switch event.charactersIgnoringModifiers?.lowercased() {
+        case "v": editor.pasteAsPlainText(nil)
+        case "a": editor.selectAll(nil)
+        case "x": editor.cut(nil)
+        case "c": editor.copy(nil)
+        default: return false
+        }
+        return true
+    }
 }
 
 enum PopupPresentation {
@@ -192,7 +206,10 @@ private struct BoolPopupWindowPresenter<PopupContent: View>: NSViewRepresentable
             panel.hasShadow = true
             panel.backgroundColor = .windowBackgroundColor
             panel.isOpaque = true
-            panel.contentViewController = NSHostingController(rootView: rootView)
+            let controller = NSHostingController(rootView: rootView)
+            controller.sizingOptions = []
+            panel.contentViewController = controller
+            panel.setFrame(NSRect(origin: panel.frame.origin, size: size), display: false)
 
             if let parentWindow = anchorView?.window {
                 let frame = parentWindow.frame
@@ -314,7 +331,10 @@ private struct ItemPopupWindowPresenter<Item: Identifiable, PopupContent: View>:
             panel.hasShadow = true
             panel.backgroundColor = .windowBackgroundColor
             panel.isOpaque = true
-            panel.contentViewController = NSHostingController(rootView: rootView)
+            let controller = NSHostingController(rootView: rootView)
+            controller.sizingOptions = []
+            panel.contentViewController = controller
+            panel.setFrame(NSRect(origin: panel.frame.origin, size: size), display: false)
 
             if let parentWindow = anchorView?.window {
                 let frame = parentWindow.frame

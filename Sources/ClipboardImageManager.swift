@@ -1,6 +1,7 @@
 import Foundation
 import AppKit
 import ImageIO
+import UniformTypeIdentifiers
 import os
 
 struct PreparedClipboardImage {
@@ -152,14 +153,8 @@ final class ClipboardImageManager {
 
     private func pasteboardType(for item: ClipboardItem) -> NSPasteboard.PasteboardType {
         let ext = item.imageFileName.flatMap { URL(fileURLWithPath: $0).pathExtension.lowercased() }
-        if ext == "jpg" || ext == "jpeg" {
-            return NSPasteboard.PasteboardType("public.jpeg")
-        }
-        if ext == "heic" || ext == "heif" {
-            return NSPasteboard.PasteboardType("public.heic")
-        }
-        if ext == "tiff" || ext == "tif" {
-            return .tiff
+        if let ext, let type = UTType(filenameExtension: ext), type.conforms(to: .image) {
+            return NSPasteboard.PasteboardType(type.identifier)
         }
         return .png
     }
@@ -188,11 +183,17 @@ final class ClipboardImageManager {
         }
     }
 
-    func prepareImageFile(_ data: Data, fileExtension: String? = nil) async -> PreparedClipboardImage {
+    func prepareImageFile(_ data: Data, fileExtension: String? = nil, preserveOriginal: Bool = false) async -> PreparedClipboardImage {
         let imageStore = imageStore
         let prepared = await Task.detached(priority: .userInitiated) {
             let hash = ClipboardItem.hash(for: data)
-            let (finalData, ext) = ClipboardImageStoragePreparation.storedRepresentation(of: data, fileExtension: fileExtension)
+            let (finalData, ext): (Data, String)
+            if preserveOriginal, let fileExtension, let type = UTType(filenameExtension: fileExtension),
+               type.conforms(to: .image), let canonical = type.preferredFilenameExtension {
+                (finalData, ext) = (data, canonical)
+            } else {
+                (finalData, ext) = ClipboardImageStoragePreparation.storedRepresentation(of: data, fileExtension: fileExtension)
+            }
             let fileName = "\(UUID().uuidString).\(ext)"
             do {
                 try imageStore.saveImageData(finalData, fileName: fileName)

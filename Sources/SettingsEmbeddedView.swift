@@ -2,7 +2,6 @@ import SwiftUI
 
 struct SettingsEmbeddedView: View {
     @ObservedObject var clipboardManager: ClipboardManager
-    @ObservedObject var snippetManager: SnippetManager
     var onBack: () -> Void
 
     @ObservedObject private var lang = LanguageManager.shared
@@ -52,7 +51,7 @@ struct SettingsEmbeddedView: View {
             .padding(.bottom, 9)
             Divider().opacity(0.6)
             ScrollView {
-                SettingsView(clipboardManager: clipboardManager, snippetManager: snippetManager, section: section)
+                SettingsView(clipboardManager: clipboardManager, section: section)
                     .accessibilityIdentifier("settingsView")
             }
             .id(section)

@@ -79,7 +79,7 @@ It is a local utility. No account is required. History stays on this Mac.
 ### Other
 - Menu bar app with global hotkey (`⌘⇧V` by default)
 - OCR for images (on-device Vision)
-- Snippet expansion
+- Use **Add** (⌘N) to type text, choose or drop an image, or paste one from the clipboard. **Add to History** saves it without changing the system clipboard.
 - Import / export
 - Chinese and English UI
 

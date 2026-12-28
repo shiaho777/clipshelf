@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.4.1] - 2026-12-29
+
+### Added
+- Open the panel and choose Add or press ⌘N. Enter multiline text or choose, drop or paste an image up to 64 MB. Preview it and press ⌘Return to save.
+- Saving returns to All and selects the saved item without replacing the system clipboard. Capture rules, duplicate handling and image OCR still apply. If pinned entries fill the history limit, the editor keeps the draft and explains how to proceed.
+- Add replaces Snippets. Template variables and global text expansion are removed. Existing snippet files are left on disk and are not imported into history automatically.
+
 ## [1.4.0] - 2026-12-29
 
 ### Changed

@@ -20,7 +20,6 @@ final class PanelNavigation: ObservableObject {
 
 struct MenuBarView: View {
     @ObservedObject var clipboardManager: ClipboardManager
-    @ObservedObject var snippetManager: SnippetManager
     @ObservedObject var lang = LanguageManager.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var navigation: PanelNavigation
@@ -30,7 +29,8 @@ struct MenuBarView: View {
     @State private var previewItem: ClipboardItem?
     @State private var showClearConfirm = false
     @State private var showStackModeClearConfirm = false
-    @State private var showSnippets = false
+    @State private var showAddItem = false
+    @State private var addedItemID: UUID?
     @State private var editingItem: ClipboardItem?
     @State private var scrollProxy: ScrollViewProxy?
     @StateObject private var search: ClipboardPanelSearch
@@ -51,14 +51,13 @@ struct MenuBarView: View {
     @EnvironmentObject private var frontmostApp: FrontmostAppInfo
 
     init(
-        clipboardManager: ClipboardManager, snippetManager: SnippetManager,
+        clipboardManager: ClipboardManager,
         onPaste: @escaping (ClipboardItem, Bool) -> Bool = { _, _ in false },
         onQueuePrepared: @escaping () -> Void = {},
         navigation: PanelNavigation = PanelNavigation()
     ) {
         self.navigation = navigation
         self.clipboardManager = clipboardManager
-        self.snippetManager = snippetManager
         self.onPaste = onPaste
         self.onQueuePrepared = onQueuePrepared
         _search = StateObject(wrappedValue: ClipboardPanelSearch(initialItems: clipboardManager.items))
@@ -408,7 +407,6 @@ struct MenuBarView: View {
             if navigation.showsSettings {
                 SettingsEmbeddedView(
                     clipboardManager: clipboardManager,
-                    snippetManager: snippetManager,
                     onBack: {
                         withAnimation(reduceMotion ? nil : .easeOut(duration: 0.15)) {
                             navigation.showsSettings = false
@@ -645,7 +643,8 @@ struct MenuBarView: View {
                             }
                         }
                         .help(lang.l("queue.stackMode.help"))
-                        BottomBarButton(icon: "text.quote", label: lang.l("snippets.title")) { showSnippets = true }
+                        BottomBarButton(icon: "plus.circle", label: lang.l("history.add")) { showAddItem = true }
+                            .keyboardShortcut("n", modifiers: .command)
                         BottomBarButton(icon: "checklist", label: lang.l("multiselect.title")) { toggleMultiSelect() }
                     }
                 }
@@ -675,10 +674,12 @@ struct MenuBarView: View {
             clipboardManager.cancelThumbnailPrefetch()
         }
         .onChange(of: searchText) { _ in
+            guard addedItemID == nil || !searchText.isEmpty else { return }
             focusedIndex = nil
             updateFilteredItems(reset: true, debounce: true)
         }
         .onChange(of: filterType) { _ in
+            guard addedItemID == nil || filterType != .all else { return }
             focusedIndex = nil
             updateFilteredItems(reset: true)
         }
@@ -707,10 +708,22 @@ struct MenuBarView: View {
                 onPaste(edited, false)
             }
         }
-        .popupWindow(isPresented: $showSnippets) {
-            SnippetsView(snippetManager: snippetManager) { text in
-                _ = onPaste(ClipboardItem(content: text), true)
+        .popupWindow(isPresented: $showAddItem, size: WindowLayout.editorSize) {
+            AddHistoryItemSheet(clipboardManager: clipboardManager) { item in
+                searchText = ""
+                filterType = .all
+                addedItemID = item.id
+                showAddItem = false
             }
+        }
+        .task(id: addedItemID) {
+            guard let id = addedItemID else { return }
+            defer { if addedItemID == id { addedItemID = nil } }
+            let index = search.reveal(id, in: clipboardManager.items)
+            focusedIndex = index
+            await Task.yield()
+            guard !Task.isCancelled, let index, filteredItems.indices.contains(index), filteredItems[index].id == id else { return }
+            scrollProxy?.scrollTo(id, anchor: .top)
         }
         .alert(lang.l("settings.clearAllConfirm"), isPresented: $showClearConfirm) {
             Button(lang.l("button.cancel"), role: .cancel) {}

@@ -2,9 +2,23 @@
 "filter.text" = "文字";
 "filter.image" = "图片";
 
-"snippets.content" = "片段内容";
-"snippets.search" = "搜索片段、分类或快捷词";
 "apps.search" = "搜索应用名称或标识符";
+"time.justNow" = "刚刚";
+"history.add.full" = "历史记录已被置顶内容占满，请取消部分置顶或调高历史记录上限。";
+"history.add" = "新增";
+"history.add.title" = "新增历史记录";
+"history.add.placeholder" = "在这里输入或粘贴文字";
+"history.add.drop" = "将图片拖到这里，或点按选择";
+"history.add.formats" = "PNG、JPEG、HEIC、HEIF、GIF、WebP、TIFF、BMP\n最大 64 MB";
+"history.add.choose" = "选择图片…";
+"history.add.replace" = "更换图片…";
+"history.add.paste" = "粘贴图片";
+"history.add.save" = "添加到历史记录";
+"history.add.empty" = "请先输入文字。";
+"history.add.invalidImage" = "无法读取图片，请重新选择或粘贴图片。";
+"history.add.tooLarge" = "请选择不超过 64 MB 的图片。";
+"history.add.discarded" = "现有规则已丢弃该条目或清空了内容，未添加。";
+"history.add.saveFailed" = "保存失败，请检查磁盘空间后重试。";
 "app.title" = "ClipShelf";
 "filter.source" = "来源";
 "search.placeholder" = "搜索剪贴板历史";
@@ -131,16 +145,6 @@
 "rules.script.formatJSON" = "格式化 JSON";
 "rules.script.extractEmails" = "提取邮箱地址";
 
-"snippets.title" = "片段";
-"snippets.add" = "添加片段";
-"snippets.edit" = "编辑片段";
-"snippets.save" = "保存";
-"snippets.empty" = "暂无片段";
-"snippets.field.title" = "标题";
-"snippets.field.shortcut" = "快捷短语 (如 /email)";
-"snippets.field.category" = "分类";
-"settings.snippetExpansion" = "片段文本展开";
-"settings.snippetExpansion.description" = "输入片段快捷短语时自动展开为内容（如 /email → 内容）";
 
 "onboarding.step1.title" = "剪贴板历史";
 "onboarding.step1.desc" = "复制的所有内容将自动保存，文字、图片、富文本均可搜索。";
@@ -173,8 +177,6 @@
 
 "rules.error.title" = "操作失败";
 
-"snippet.accessibilityRequired" = "需要辅助功能权限";
-"snippet.openPrivacy" = "打开设置";
 
 "settings.exportFormat" = "导出格式";
 "settings.exportFormat.compact" = "紧凑备份 (.csb，LZMA 压缩)";
@@ -244,7 +246,6 @@
 "a11y.pinned" = "已置顶";
 "a11y.sensitive" = "敏感";
 
-"snippets.variables" = "变量：{{date}} · {{time}} · {{datetime}} · {{clipboard}} · {{random:8}} · {{cursor}}";
 
 "settings.importMaccy.panelTitle" = "选择 Maccy 数据库";
 "settings.importMaccy.panelMessage" = "常见位置：~/Library/Containers/org.p0deje.Maccy/";

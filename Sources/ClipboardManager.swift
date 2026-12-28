@@ -541,6 +541,40 @@ class ClipboardManager: ObservableObject {
         return item
     }
 
+    func addManualItem(_ input: ManualHistoryInput) async throws -> ClipboardItem {
+        let content = CapturedContent(
+            kind: try input.kind(),
+            sourceBundleID: Bundle.main.bundleIdentifier,
+            sourceAppName: LanguageManager.shared.l("app.title")
+        )
+        guard let record = await ingestPipeline.resolve(content) else { throw ManualHistoryError.discarded }
+        try Task.checkCancellation()
+        if !record.pin && maxHistoryCount > 0 && pinnedCount >= maxHistoryCount {
+            throw ManualHistoryError.full
+        }
+        switch record.content.kind {
+        case .text(let text):
+            guard ManualHistoryInput.hasContent(text) else { throw ManualHistoryError.discarded }
+            return addTextItem(
+                content: text, sourceBundleID: content.sourceBundleID, sourceAppName: content.sourceAppName,
+                isSensitive: record.sensitive, expiresAt: record.expiry, autoPin: record.pin
+            )
+        case .imageFile(let data, let ext):
+            let image = await imageManager.prepareImageFile(data, fileExtension: ext, preserveOriginal: true)
+            guard let name = image.fileName else { throw ManualHistoryError.saveFailed }
+            if Task.isCancelled {
+                imageManager.imageStore.deleteImageFile(named: name)
+                throw CancellationError()
+            }
+            return insertPreparedImage(
+                image, sourceBundleID: content.sourceBundleID, sourceAppName: content.sourceAppName,
+                isSensitive: record.sensitive, expiresAt: record.expiry, autoPin: record.pin
+            )
+        default:
+            throw ManualHistoryError.saveFailed
+        }
+    }
+
     @discardableResult
     func addTextItem(content: String, sourceBundleID: String? = nil, sourceAppName: String? = nil, isSensitive: Bool = false, expiresAt: Date? = nil, autoPin: Bool = false) -> ClipboardItem {
         let item = ClipboardItem(content: content, type: .text, isPinned: autoPin, sourceBundleID: sourceBundleID, sourceAppName: sourceAppName, isSensitive: isSensitive, expiresAt: expiresAt)
@@ -589,12 +623,12 @@ class ClipboardManager: ObservableObject {
                 expiresAt: expiresAt,
                 autoPin: autoPin
             )
-            if let item { completion?(item) }
+            completion?(item)
         }
     }
 
     @discardableResult
-    private func insertPreparedImage(_ prepared: PreparedClipboardImage, sourceBundleID: String? = nil, sourceAppName: String? = nil, isScreenshot: Bool = false, isSensitive: Bool = false, expiresAt: Date? = nil, autoPin: Bool = false) -> ClipboardItem? {
+    private func insertPreparedImage(_ prepared: PreparedClipboardImage, sourceBundleID: String? = nil, sourceAppName: String? = nil, isScreenshot: Bool = false, isSensitive: Bool = false, expiresAt: Date? = nil, autoPin: Bool = false) -> ClipboardItem {
         let duplicateIDs = historyIndex.unpinnedImageIDsByHash[prepared.hash] ?? []
         let newItem = ClipboardItem(
             id: UUID(),

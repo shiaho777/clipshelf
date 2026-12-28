@@ -2,9 +2,23 @@
 "filter.text" = "Text";
 "filter.image" = "Image";
 
-"snippets.content" = "Snippet content";
-"snippets.search" = "Search snippets, categories or shortcuts";
 "apps.search" = "Search apps or bundle IDs";
+"time.justNow" = "Just now";
+"history.add.full" = "Unpin an item or raise the history limit before adding another item.";
+"history.add" = "Add";
+"history.add.title" = "Add to History";
+"history.add.placeholder" = "Type or paste text here";
+"history.add.drop" = "Drop an image here or click to choose";
+"history.add.formats" = "PNG, JPEG, HEIC, HEIF, GIF, WebP, TIFF, BMP\nUp to 64 MB";
+"history.add.choose" = "Choose Image…";
+"history.add.replace" = "Replace Image…";
+"history.add.paste" = "Paste Image";
+"history.add.save" = "Add to History";
+"history.add.empty" = "Enter some text first.";
+"history.add.invalidImage" = "Couldn’t read this image. Choose another image or paste one from the clipboard.";
+"history.add.tooLarge" = "Choose an image no larger than 64 MB.";
+"history.add.discarded" = "Your clipboard rules discarded this item or removed all its content.";
+"history.add.saveFailed" = "Couldn’t save the item. Check available storage and try again.";
 "app.title" = "ClipShelf";
 "filter.source" = "Source";
 "search.placeholder" = "Search clipboard history";
@@ -131,16 +145,6 @@
 "rules.script.formatJSON" = "Format JSON";
 "rules.script.extractEmails" = "Extract Emails";
 
-"snippets.title" = "Snippets";
-"snippets.add" = "Add Snippet";
-"snippets.edit" = "Edit Snippet";
-"snippets.save" = "Save";
-"snippets.empty" = "No snippets yet";
-"snippets.field.title" = "Title";
-"snippets.field.shortcut" = "Shortcut (e.g. /email)";
-"snippets.field.category" = "Category";
-"settings.snippetExpansion" = "Snippet Text Expansion";
-"settings.snippetExpansion.description" = "Auto-expand snippet shortcuts as you type (e.g. /email → content)";
 
 "onboarding.step1.title" = "Clipboard History";
 "onboarding.step1.desc" = "Everything you copy is automatically saved. Text, images, rich text — all searchable.";
@@ -173,8 +177,6 @@
 
 "rules.error.title" = "Operation Failed";
 
-"snippet.accessibilityRequired" = "Requires Accessibility permission";
-"snippet.openPrivacy" = "Open Settings";
 
 "settings.exportFormat" = "Export Format";
 "settings.exportFormat.compact" = "Compact Backup (.csb, LZMA)";
@@ -244,7 +246,6 @@
 "a11y.pinned" = "pinned";
 "a11y.sensitive" = "sensitive";
 
-"snippets.variables" = "Variables: {{date}} · {{time}} · {{datetime}} · {{clipboard}} · {{random:8}} · {{cursor}}";
 
 "settings.importMaccy.panelTitle" = "Select Maccy Database";
 "settings.importMaccy.panelMessage" = "Typical location: ~/Library/Containers/org.p0deje.Maccy/";
