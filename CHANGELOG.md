@@ -7,47 +7,117 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-### Added
-- Add text or an image directly to history with Add (⌘N). Choose a local file, drag one in or paste an image. Saving keeps the current clipboard unchanged.
-
-### Removed
-- Removed the Quick Copy panel and its global shortcut. The main panel keeps its existing shortcut and is now the only history panel.
-- Removed Stack Mode, the paste queue and its shortcut. ClipShelf no longer requests Accessibility access, reads the insertion point in other apps or simulates keystrokes.
-- Removed snippets, template variables and the global shortcut expansion monitor. Existing snippet files are left untouched.
-
-### Fixed
-- Opening Settings from the menu bar now goes straight to Settings.
-- Locked items stay masked in row actions, drag previews and accessibility labels. The regex replacement fields can now be enabled independently of other rule actions.
-- The history count now stays accurate when new clips replace older ones at the configured limit.
-- Merging a backup, Maccy or Alfred history preserves older records outside the recent history window and avoids replacing existing images with different bytes.
-- Editing, deleting or evicting an entry cancels obsolete semantic indexing. Only the current stored text can receive the computed vector.
-- Images with a successful but empty OCR result no longer trigger repeated scans at each launch. Failed scans remain eligible for retry.
-- Forwarded keystrokes, cancelled saves and completed saves no longer retain events or clipboard snapshots during long sessions.
-- Fuzzy and metadata searches cover stored history, including older OCR text and matches beyond the first 256 characters. Older results can be edited, pinned and deleted.
+## [1.4.5] - 2026-12-29
 
 ### Changed
-- Restored App-aware Copy in General settings with its previous preference and menu bar indicator. Copy as Plain Text bypasses formatting.
-- Selecting a history entry copies it and returns to the previous app. Press ⌘V there to paste. The Shortcuts action copies by index.
-- Redesigned history, search, source filters, settings, onboarding and popup editors with adaptive layouts and system light and dark appearances.
-- Hover actions no longer change row heights. Floating windows animate without resizing content, and respect Reduce Motion.
-- Panel animations use a layer transform to avoid resizing the list on every frame. Opening starts thumbnail work early, and scrolling reuses decoded thumbnails.
-- Search snapshots share the history array and its position index. Idle cleanup moves batches of persisted search vectors into read-only mappings backed by anonymous temporary files. The vector precision and search order are unchanged.
-- The history panel starts with its first page ready and releases its view hierarchy and search page when closed. Launch Services starts the app with a space-efficient allocator.
-- Browsing older results keeps rich text in a SQLite read snapshot until needed. Visible rows prefetch small attachments. Long compressed previews decode a limited prefix when possible.
-- Copying older results records their use counts without retaining their full contents. Repeated copies update only the affected positions.
-- SQLite keeps deletion markers in a session table with a small page cache. Late writes cannot restore deleted entries, and completed deletions leave the in-memory search snapshot. ClipShelf also releases unused pages after bursts of replacements while the panel stays closed.
-- Search reuses highlighting terms, filters impossible subsequences before scoring and reads fewer columns for ranking. History rows reuse their text preview and share concurrent thumbnail loads.
-- Large SQLite transactions spill dirty pages to the write-ahead log sooner, limiting the memory needed for bulk imports and migrations.
-- History transfers run in the background. SQLite exports stream records, compact backups use bounded XZ blocks, and both archive readers decode one record at a time. The existing backup formats remain supported.
-- ClipShelf keeps large text and rich text in memory using lossless compression when it saves at least 25%. Copies, backups and stored history retain the original data.
-- Semantic search now processes long clipboard entries and queries in bounded segments. Every segment contributes to the document vector when the model can encode it, and full-text search still uses the original text.
-- The history panel releases offscreen row views and trims caches after closing. Search uses a smaller SQLite page cache and loads the fallback word embedding model only when needed. These changes follow up on [#16](https://github.com/shiaho777/clipshelf/issues/16).
-- Clipboard deduplication releases its text after the comparison window and skips substring scans.
-- OCR runs in a local helper that exits between bursts. It maps saved images read-only, receives inline images in one buffer and uses a memory-efficient allocator configuration. Recognition languages, original pixels, accuracy settings and text correction are unchanged.
-- Adding a clip to a full recent history updates individual index entries. The database is only checked for excess rows when a copy could reach the history limit.
-- The history panel is created on demand. Closing it releases the view and its image caches. Thumbnail generation no longer caches original images, and SQLite tracks changes without keeping a second copy of historical text and attachments.
-- Search ranks results across memory and SQLite on a background task, cancels superseded queries and loads full records in batches.
-- Separated paste coordination, panel search, drag providers, embedding caching and SQLite search, schema and row decoding from the main views and stores.
+- App-aware Copy is back in Settings → General. ClipShelf uses the app that was active before you opened the panel. For example, a URL can become a Markdown link for Obsidian or an HTML link for Mail.
+- The previous preference is respected. A menu bar indicator briefly identifies the formatter when a conversion is applied. Turn the switch off to keep the original content and rich text formatting across apps.
+- Option-click or choose Copy as Plain Text to bypass formatting for one copy. The single-panel workflow is unchanged. Select an item, then press ⌘V in the destination app. Accessibility access is not required.
+
+## [1.4.4] - 2026-12-29
+
+### Changed
+- Copies use the stored content in every app. URLs stay as URLs, code keeps its whitespace and line breaks, and terminal text is no longer automatically quoted.
+- This version removes App-aware Copy, its settings switch and its menu bar indicator. Code detection and highlighted previews remain available.
+- Rich text retains its saved formatting and files remain file references. Option-click or choose Copy as Plain Text to deliberately strip formatting or copy file paths.
+
+## [1.4.3] - 2026-12-29
+
+### Changed
+- The separate Quick Copy panel and its default ⌘⌥V shortcut are removed. Open the main panel from the menu bar or press ⌘⇧V by default.
+- General settings now show a single Open Main Panel shortcut next to the startup and language controls. Previously customized main shortcuts are preserved.
+- Command-number shortcuts used by the retired panel are no longer handled. The main panel retains search, keyboard selection, preview, Add and multi-select.
+
+## [1.4.2] - 2026-12-29
+
+### Changed
+- Selecting an entry now copies it and returns to the previous app. Press ⌘V there to paste. ClipShelf no longer simulates keystrokes, reads another app’s insertion point or asks for Accessibility access.
+- Stack Mode, the paste queue, their controls and the queue shortcut are removed. Multi-select still supports merging and copying. Preview, editing and the Shortcuts action now copy to the clipboard.
+- Quick Paste becomes Quick Copy and opens near the mouse pointer with ⌘⌥V. App-aware formatting and the explicit plain text option remain available.
+
+## [1.4.1] - 2026-12-29
+
+### Added
+- Open the panel and choose Add or press ⌘N. Enter multiline text or choose, drop or paste an image up to 64 MB. Preview it and press ⌘Return to save.
+- Saving returns to All and selects the saved item without replacing the system clipboard. Capture rules, duplicate handling and image OCR still apply. If pinned entries fill the history limit, the editor keeps the draft and explains how to proceed.
+- Add replaces Snippets. Template variables and global text expansion are removed. Existing snippet files are left on disk and are not imported into history automatically.
+
+## [1.4.0] - 2026-12-29
+
+### Changed
+- History, search, source filters, Quick Paste, settings and popup editors now share updated layouts for light and dark appearances. Hover actions keep row heights stable, and animations respect Reduce Motion.
+- Opening Settings from the menu bar goes straight to the settings page. Keyboard navigation keeps the selected Quick Paste entry visible, with the correct Command-number hints.
+- Locked content stays hidden in row actions, drag previews, accessibility labels and Quick Paste. Regular expression replacements can be configured independently of other rule actions.
+
+## [1.3.10] - 2026-12-29
+
+### Changed
+- Panel animations no longer resize the list on every frame. The first page prepares thumbnails earlier and reuses decoded images during rapid scrolling.
+- Search shares the recent history array and keeps positions in its ID index. Numeric and Chinese queries skip more impossible matches before ranking.
+- Persisted, non-sensitive semantic vectors can use read-only mappings without reducing precision. In two synthetic runs with 5,000 entries and three panel cycles, memory after closing fell from about 24.9 MiB to 22.3–22.4 MiB. Results depend on the workload.
+
+## [1.3.9] - 2026-12-29
+
+### Changed
+- The panel opens with the first page of recent items ready. Closing it cancels prefetches and releases the result page and view hierarchy.
+- Older rich text is fetched on demand from a consistent database snapshot. Visible rows prefetch small payloads, while copying or dragging can immediately request the full content.
+- Long previews decode only the required prefix when possible. Search highlights are computed for visible rows, and fewer decoded thumbnails remain in memory. The app also opts into a space-efficient allocator.
+
+## [1.3.8] - 2026-12-29
+
+### Changed
+- Repeated copies update only affected history positions. Copying an older result updates its usage count without keeping the full record in memory. The total stays accurate when history reaches its limit.
+- Search reuses matching terms and skips impossible matches earlier. Thumbnail requests for the same image share work, and a late thumbnail cannot repopulate a cache cleared when the panel closed.
+- Session deletion markers prevent delayed saves from restoring removed items. Consumed queue entries are released promptly, and idle cleanup reclaims unused database pages.
+
+## [1.3.7] - 2026-12-29
+
+### Changed
+- Exports wait for pending saves and read the stored history in batches, including records outside the recent window. Compact backups use bounded LZMA blocks and retain compatibility with earlier backups.
+- Merging ClipShelf, Maccy or Alfred history preserves older records. Different images with conflicting file names no longer overwrite one another.
+- Edits and deletions cancel obsolete indexing work. Spotlight updates run in batches without carrying full image and rich text payloads. Large database writes can spill to disk earlier.
+
+## [1.3.6] - 2026-12-29
+
+### Changed
+- Long documents are processed in segments of up to 256 Unicode scalars. Segments break at whitespace where possible, and each usable segment contributes to the final vector according to its length.
+- Model calls are coordinated between search and background indexing. Completed vectors are handed off in smaller batches, and cancelled work stops between segments.
+- Semantic ordering for newly indexed long documents may change. Existing vectors are retained. Full-text and fuzzy search still use the complete text.
+
+## [1.3.5] - 2026-12-29
+
+### Changed
+- ClipShelf keeps large text and rich text compressed in memory when lossless compression saves at least 25%. Incompressible items stay in their original representation.
+- Offscreen rows release their content. Closing the panel clears temporary previews, file path lookups and content detection caches.
+- Search reads fewer columns for ranking. Semantic search loads its fallback word model only when needed. These changes leave saved content and rich text intact.
+
+## [1.3.4] - 2026-12-29
+
+### Changed
+- The OCR helper reads saved images through a read-only file mapping. Inline images arrive in a single buffer to avoid extra copies during batch recognition.
+- The helper checks that input files are regular files within the image store and enforces size limits before reading them.
+- The helper uses a more space-efficient allocator. It still processes the original pixels with the same Vision settings and text correction.
+
+## [1.3.3] - 2026-12-29
+
+### Changed
+- Vision OCR runs in a local helper that exits after each burst, allowing macOS to reclaim recognition resources. The recognition languages and accuracy settings are unchanged.
+- Images successfully scanned with no readable text are no longer rescanned on every launch. Failed scans can still be retried.
+- New copies update only affected index entries. History size is checked when a copy could reach the limit. Snippet monitoring runs only when expansion is enabled and a shortcut exists.
+
+## [1.3.2] - 2026-12-29
+
+### Changed
+- The history panel is created on first use. Closing it releases the view and image caches. Thumbnail generation avoids retaining a full-size copy of every image.
+- Forwarded keyboard events and completed or cancelled saves no longer keep earlier clipboard snapshots alive during long sessions.
+- SQLite tracks modified records without keeping another full copy of the history. Background search and semantic indexing also retain less temporary data.
+
+## [1.3.1] - 2026-12-29
+
+### Changed
+- Search covers older entries in SQLite as well as recent items, including OCR text, source apps and matches beyond the first 256 characters. Type and app filters apply to the full search.
+- Edit, pin or delete older search results directly. Searches run in the background and a new query cancels pending pages from the previous one.
+- The main panel, Quick Paste, the paste queue and Shortcuts now use a consistent destination for formatting and delivery. Choosing plain text bypasses formatting, and preparing a queue no longer pastes the previous clipboard contents.
 
 ## [1.3.0] - 2026-11-16
 
