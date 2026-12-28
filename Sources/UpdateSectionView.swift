@@ -34,17 +34,14 @@ struct UpdateSectionView: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
-        .background(
-            RoundedRectangle(cornerRadius: DesignSystem.Radius.card, style: .continuous)
-                .fill(Color.primary.opacity(0.045))
-        )
     }
 
     @ViewBuilder private var statusView: some View {
         Group {
             switch checker.phase {
             case .idle:
-                EmptyView()
+                Image(systemName: "arrow.triangle.2.circlepath")
+                    .foregroundStyle(.secondary)
             case .checking:
                 Text(lang.l("update.checking"))
                     .foregroundStyle(.secondary)

@@ -10,6 +10,13 @@ struct LanguagePickerView: View {
 
     var body: some View {
         VStack(spacing: 20) {
+            if title == nil && !showsCurrentSelection {
+                Image(systemName: "globe")
+                    .font(.system(size: 34, weight: .medium))
+                    .foregroundStyle(Color.accentColor)
+                Text(lang.l("language.choose.title"))
+                    .font(.system(size: 19, weight: .semibold))
+            }
             if let title {
                 VStack(spacing: 6) {
                     Text(title)
@@ -67,46 +74,34 @@ struct LanguagePickerView: View {
             )
             .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(ShelfButtonStyle())
     }
 }
 
 struct LanguageSwitcherButton: View {
     @ObservedObject private var lang = LanguageManager.shared
-    @State private var showPicker = false
 
     var body: some View {
-        Button {
-            showPicker.toggle()
-        } label: {
-            HStack(spacing: 4) {
-                Text(lang.currentOption.flag)
-                    .font(.system(size: 14))
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(.secondary)
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
-            .background(
-                Capsule(style: .continuous)
-                    .fill(Color.primary.opacity(0.06))
-            )
-            .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .help(lang.l("language.switch"))
-        .popover(isPresented: $showPicker, arrowEdge: .bottom) {
-            LanguagePickerView(
-                title: nil,
-                subtitle: nil,
-                showsCurrentSelection: true,
-                onSelected: { _ in
-                    showPicker = false
+        Menu {
+            Picker(lang.l("language.switch"), selection: Binding(
+                get: { lang.language },
+                set: { lang.selectLanguage($0) }
+            )) {
+                ForEach(AppLanguageOption.all) { option in
+                    Text(option.title).tag(option.code)
                 }
-            )
-            .padding(.vertical, 14)
-            .frame(width: 240)
+            }
+            .pickerStyle(.inline)
+        } label: {
+            Image(systemName: "globe")
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(.secondary)
+                .frame(width: 28, height: 28)
         }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help(lang.l("language.switch"))
+        .accessibilityLabel(lang.l("language.switch"))
     }
 }

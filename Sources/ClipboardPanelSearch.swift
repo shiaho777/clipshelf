@@ -16,10 +16,26 @@ enum FilterType: Equatable, Hashable {
         }
     }
 
-    var isAppFilter: Bool {
-        if case .app = self { return true }
-        return false
+    static func currentApp(bundleID: String?, name: String?) -> FilterType? {
+        guard let bundleID, !bundleID.isEmpty else { return nil }
+        return .app(bundleID: bundleID, name: name.flatMap { $0.isEmpty ? nil : $0 } ?? bundleID)
     }
+
+    var symbol: String {
+        switch self {
+        case .all: return "square.grid.2x2.fill"
+        case .text: return "text.alignleft"
+        case .image: return "photo"
+        case .app: return "app"
+        }
+    }
+
+    var sourceID: String? {
+        guard case .app(let bundleID, _) = self else { return nil }
+        return bundleID
+    }
+
+    var isAppFilter: Bool { sourceID != nil }
 
     func matches(_ item: ClipboardItem) -> Bool {
         switch self {

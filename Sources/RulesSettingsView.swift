@@ -35,15 +35,17 @@ struct RulesSettingsView: View {
     }
     
     var body: some View {
-        Section {
-            HStack(spacing: 8) {
+        SettingsCard(title: lang.l("rules.title"), icon: "wand.and.stars") {
+            HStack(spacing: 10) {
                 Button(lang.l("rules.export")) { exportRules() }
                     .font(.system(size: 11))
                 Button(lang.l("rules.import")) { importRules() }
                     .font(.system(size: 11))
             }
-            .buttonStyle(.plain)
-            .foregroundColor(.accentColor)
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .padding(.vertical, 10)
+            Divider().padding(.horizontal, 12)
 
             ForEach(rules) { rule in
                 HStack {
@@ -66,6 +68,8 @@ struct RulesSettingsView: View {
                         }
                     ))
                     .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .accessibilityLabel(rule.isBuiltIn ? lang.l("rule.\(rule.name)") : rule.name)
                     .labelsHidden()
 
                     if !rule.isBuiltIn {
@@ -104,28 +108,30 @@ struct RulesSettingsView: View {
                                 .font(.system(size: 11))
                                 .foregroundColor(.red.opacity(0.6))
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(ShelfButtonStyle())
+                        .help(lang.l("action.delete"))
                     }
                 }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                Divider().padding(.horizontal, 12)
             }
-            
             Button {
                 showAddRule = true
             } label: {
-                Label(lang.l("rules.addRule"), systemImage: "plus.circle")
-                    .font(.system(size: 12))
+                Label(lang.l("rules.addRule"), systemImage: "plus.circle.fill")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Color.accentColor)
+                    .frame(maxWidth: .infinity, minHeight: 38)
             }
-        } header: {
-            Text(lang.l("rules.title"))
+            .buttonStyle(ShelfButtonStyle())
         }
         .popupWindow(isPresented: $showAddRule) {
             AddRuleSheet(clipboardManager: clipboardManager, isPresented: $showAddRule, onSaved: { noteRulesChanged() })
         }
 
-        Section {
-            VStack(alignment: .leading, spacing: 6) {
-                Text(lang.l("rules.test.title"))
-                    .font(.system(size: 12, weight: .medium))
+        SettingsCard(title: lang.l("rules.test.title"), icon: "play.circle") {
+            VStack(alignment: .leading, spacing: 10) {
                 TextField(lang.l("rules.test.placeholder"), text: $testInput)
                     .textFieldStyle(.roundedBorder)
                     .font(.system(size: 12))
@@ -134,6 +140,7 @@ struct RulesSettingsView: View {
                         testResult = await clipboardManager.ruleEngine.testProcess(text: testInput)
                     }
                 }
+                .buttonStyle(.borderedProminent)
                 .disabled(testInput.isEmpty)
                 .font(.system(size: 12))
 
@@ -220,6 +227,7 @@ struct RulesSettingsView: View {
                     }
                 }
             }
+            .padding(12)
         }
         .background(errorAlert)
     }
@@ -275,7 +283,15 @@ struct RulesSettingsView: View {
         case .always: return lang.l("rules.trigger.always")
         case .contentMatches(let p): return lang.l("rules.trigger.matches", p)
         case .sourceApp(let b): return lang.l("rules.trigger.app", b)
-        case .contentType(let t): return lang.l("rules.trigger.type", t.rawValue)
+        case .contentType(let type):
+            let key: String
+            switch type {
+            case .text: key = "a11y.type.text"
+            case .image: key = "a11y.type.image"
+            case .richText: key = "a11y.type.richText"
+            case .fileURL: key = "a11y.type.file"
+            }
+            return lang.l("rules.trigger.type", lang.l(key))
         }
     }
 }
@@ -296,6 +312,7 @@ struct AddRuleSheet: View {
     @State private var triggerType = 0
     @State private var triggerValue = ""
     @State private var selectedActions: Set<String> = []
+    @State private var replaceRegex = false
     @State private var regexPattern = ""
     @State private var regexReplacement = ""
     @State private var scriptSource = ""
@@ -345,9 +362,9 @@ struct AddRuleSheet: View {
                         }
                     }
 
-                    VStack(alignment: .leading, spacing: DesignSystem.Spacing.xs) {
+                    VStack(alignment: .leading, spacing: 10) {
                         Text(lang.l("rules.actions"))
-                            .font(.subheadline)
+                            .font(.headline)
                         ForEach(actionOptions, id: \.self) { action in
                             Toggle(lang.l("rules.action.\(action)"), isOn: Binding(
                                 get: { selectedActions.contains(action) },
@@ -356,13 +373,10 @@ struct AddRuleSheet: View {
                             .font(.system(size: DesignSystem.FontSize.secondary))
                         }
 
-                        Toggle(lang.l("rules.action.replaceRegex"), isOn: Binding(
-                            get: { !regexPattern.isEmpty },
-                            set: { if !$0 { regexPattern = ""; regexReplacement = "" } }
-                        ))
-                        .font(.system(size: DesignSystem.FontSize.secondary))
+                        Toggle(lang.l("rules.action.replaceRegex"), isOn: $replaceRegex)
+                            .font(.system(size: DesignSystem.FontSize.secondary))
 
-                        if !regexPattern.isEmpty || selectedActions.isEmpty {
+                        if replaceRegex {
                             HStack {
                                 TextField(lang.l("rules.regex.pattern"), text: $regexPattern)
                                     .textFieldStyle(.roundedBorder)
@@ -395,8 +409,11 @@ struct AddRuleSheet: View {
                             }
                         }
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(14)
+                    .shelfSurface()
                 }
-                .padding(DesignSystem.Spacing.xxl)
+                .padding(16)
             }
 
             SheetFooter {
@@ -408,8 +425,9 @@ struct AddRuleSheet: View {
                     onSaved?()
                     isPresented = false
                 }
+                .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.defaultAction)
-                .disabled(name.isEmpty)
+                .disabled(name.isEmpty || (selectedActions.isEmpty && !(replaceRegex && !regexPattern.isEmpty) && !(showScriptEditor && !scriptSource.isEmpty)))
             }
         }
         .standardPopupLayout()
@@ -433,7 +451,7 @@ struct AddRuleSheet: View {
             default: break
             }
         }
-        if !regexPattern.isEmpty {
+        if replaceRegex && !regexPattern.isEmpty {
             actions.append(.replaceRegex(pattern: regexPattern, replacement: regexReplacement))
         }
         if showScriptEditor && !scriptSource.isEmpty {
@@ -480,9 +498,10 @@ struct AppPickerSheet: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            SheetHeader(lang.l("rules.trigger.chooseApp"), onClose: { isPresented = false })
             SearchField(
                 text: $searchText,
-                placeholder: lang.l("search.placeholder"),
+                placeholder: lang.l("apps.search"),
                 size: .compact
             )
 
@@ -511,7 +530,7 @@ struct AppPickerSheet: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(ShelfButtonStyle())
             }
             .listStyle(.plain)
         }

@@ -19,6 +19,14 @@ final class FuzzySearchTests: XCTestCase {
         XCTAssertNil(FuzzySearch.Highlighter("   "))
     }
 
+    func testRequiredUncasedBytesRespectIndependentTokensAndCaseExpansion() {
+        let items = makeItems(["第3章 42 Kelvin", "3章 24", "第2章 43", "42 第3章 İ", "4章 第3节 2"])
+        XCTAssertEqual(Set(FuzzySearch.search("42 第3章", in: items).map(\.id)), [items[0].id, items[3].id])
+        XCTAssertEqual(FuzzySearch.search("K 4章", in: items).count, 0)
+        XCTAssertEqual(FuzzySearch.search("K3", in: makeItems(["K-3", "K-4"])).map(\.content), ["K-3"])
+        XCTAssertEqual(FuzzySearch.search("42 i", in: [items[3]]).count, 1)
+    }
+
     func testEmptyQueryReturnsAll() {
         let items = makeItems(["a", "b", "c"])
         let results = FuzzySearch.search("", in: items)

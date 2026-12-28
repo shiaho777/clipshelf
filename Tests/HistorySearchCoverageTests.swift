@@ -16,6 +16,59 @@ final class HistorySearchCoverageTests: XCTestCase {
         )
     }
 
+    func testSourceFilterUsesBundleIdentityEvenIfApplicationNamesChange() throws {
+        XCTAssertNil(FilterType.currentApp(bundleID: nil, name: "App"))
+        XCTAssertNil(FilterType.currentApp(bundleID: "", name: "App"))
+        let app = try XCTUnwrap(FilterType.currentApp(bundleID: "sample.app", name: ""))
+        XCTAssertEqual(app.key, "sample.app")
+        XCTAssertEqual(app.sourceID, FilterType.currentApp(bundleID: "sample.app", name: "App")?.sourceID)
+        XCTAssertTrue(app.matches(ClipboardItem(content: "first", sourceBundleID: "sample.app", sourceAppName: "Renamed")))
+        XCTAssertFalse(app.matches(ClipboardItem(content: "second", sourceBundleID: "other.app", sourceAppName: "App")))
+    }
+
+    @MainActor
+    func testSearchShortcutsPreserveTypingAndUseOnlyAssignedCommands() throws {
+        let handler = KeyboardHandlerView()
+        var actions: [String] = []
+        handler.onNumberPressed = { actions.append("\($0)") }
+        handler.onArrowPressed = { actions.append("move\($0)") }
+        handler.onEnterPressed = { actions.append($0 ? "plain" : "paste") }
+        handler.onSpacePressed = { actions.append("preview") }
+        handler.onEditPressed = { actions.append("edit") }
+        func event(_ code: UInt16, _ flags: NSEvent.ModifierFlags = []) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
+                windowNumber: 0, context: nil, characters: "", charactersIgnoringModifiers: "",
+                isARepeat: false, keyCode: code
+            ))
+        }
+
+        for key: UInt16 in [18, 49, 14, 48] {
+            XCTAssertFalse(try handler.handleShortcut(event(key), editing: true))
+        }
+        XCTAssertFalse(try handler.handleShortcut(event(125, .option), editing: true))
+        XCTAssertTrue(try handler.handleShortcut(event(125, .function), editing: true))
+        XCTAssertTrue(try handler.handleShortcut(event(36, .shift), editing: true))
+        XCTAssertTrue(try handler.handleShortcut(event(25, .command), editing: true))
+        XCTAssertTrue(try handler.handleShortcut(event(49), editing: false))
+        XCTAssertEqual(actions, ["move1", "plain", "9", "preview"])
+    }
+
+    @MainActor
+    func testPanelDetachesKeyboardHandlerWhenSwitchingToSettings() {
+        let panel = FloatingPanel(
+            contentRect: NSRect(x: 0, y: 0, width: 300, height: 400),
+            styleMask: [.titled, .nonactivatingPanel], backing: .buffered, defer: false
+        )
+        panel.isReleasedWhenClosed = false
+        defer { panel.disposeClipboardPanel() }
+        let handler = KeyboardHandlerView()
+        panel.contentView?.addSubview(handler)
+        XCTAssertTrue(panel.shortcuts === handler)
+        handler.removeFromSuperview()
+        XCTAssertNil(panel.shortcuts)
+    }
+
     func testRanksAcrossHotWindowAndSQLiteWithoutLosingPayloads() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }

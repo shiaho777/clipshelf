@@ -33,7 +33,7 @@ class QuickPastePanel: ObservableObject {
         hostingView.sizingOptions = []
 
         let panelSize = NSSize(width: 320, height: 240)
-        let panel = NSPanel(
+        let panel = FloatingPanel(
             contentRect: NSRect(origin: .zero, size: panelSize),
             styleMask: [.titled, .fullSizeContentView, .nonactivatingPanel, .borderless],
             backing: .buffered,
@@ -45,20 +45,13 @@ class QuickPastePanel: ObservableObject {
         panel.level = .floating
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.isFloatingPanel = true
-        panel.appearance = NSAppearance(named: .darkAqua)
         panel.hidesOnDeactivate = false
         panel.isReleasedWhenClosed = false
         panel.isRestorable = false
 
-        let vibrantView = NSVisualEffectView(frame: NSRect(origin: .zero, size: panelSize))
-        vibrantView.material = .hudWindow
-        vibrantView.blendingMode = .behindWindow
-        vibrantView.state = .active
-        vibrantView.autoresizingMask = [.width, .height]
-        hostingView.frame = vibrantView.bounds
+        hostingView.frame = NSRect(origin: .zero, size: panelSize)
         hostingView.autoresizingMask = [.width, .height]
-        panel.contentView = vibrantView
-        vibrantView.addSubview(hostingView)
+        panel.contentView?.addSubview(hostingView)
 
         panel.minSize = NSSize(width: 240, height: 160)
         panel.maxSize = NSSize(width: 400, height: 400)
@@ -70,19 +63,11 @@ class QuickPastePanel: ObservableObject {
         panel.alphaValue = 0
         panel.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
-        let originalFrame = panel.frame
-        let shrunkFrame = NSRect(
-            x: originalFrame.midX - originalFrame.width * 0.48,
-            y: originalFrame.midY - originalFrame.height * 0.46,
-            width: originalFrame.width * 0.96,
-            height: originalFrame.height * 0.96
-        )
-        panel.setFrame(shrunkFrame, display: false)
+        panel.animateClipboardContent(appearing: true)
         NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = 0.15
+            ctx.duration = ShelfMotion.open
             ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
             panel.animator().alphaValue = 1
-            panel.animator().setFrame(originalFrame, display: true)
         }
 
         isVisible = true
@@ -96,8 +81,9 @@ class QuickPastePanel: ObservableObject {
         guard isVisible else { return }
         isVisible = false
         let hidingPanel = panel
+        hidingPanel?.animateClipboardContent(appearing: false)
         NSAnimationContext.runAnimationGroup({ ctx in
-            ctx.duration = 0.1
+            ctx.duration = ShelfMotion.close
             ctx.timingFunction = CAMediaTimingFunction(name: .easeIn)
             panel?.animator().alphaValue = 0
         }, completionHandler: { [weak self] in
@@ -204,11 +190,13 @@ struct QuickPasteView: View {
     let onDismiss: () -> Void
     let onPaste: (ClipboardItem, Bool) -> Void
     @State private var hoveredIndex: Int?
+    @State private var scrollProxy: ScrollViewProxy?
     @State private var searchText = ""
     @State private var searchResults: [ClipboardItem]?
     @State private var isSearching = false
     @FocusState private var isFocused: Bool
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private let maxItems = 9
 
     var body: some View {
@@ -222,34 +210,40 @@ struct QuickPasteView: View {
 
             Divider().opacity(0.3)
 
-            ScrollView {
-                LazyVStack(spacing: 2) {
-                    ForEach(IndexedClipboardItems(items: displayItems), id: \.element.id) { index, item in
-                        quickRow(index: index, item: item)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(spacing: 2) {
+                        ForEach(IndexedClipboardItems(items: displayItems), id: \.element.id) { index, item in
+                            quickRow(index: index, item: item)
+                        }
+                        if isSearching {
+                            ProgressView()
+                                .controlSize(.small)
+                                .padding(.vertical, 30)
+                        } else if displayItems.isEmpty {
+                            Text(LanguageManager.shared.l("search.noResults"))
+                                .font(.system(size: 12))
+                                .foregroundStyle(.tertiary)
+                                .padding(.vertical, 30)
+                        }
                     }
-                    if isSearching {
-                        ProgressView()
-                            .controlSize(.small)
-                            .padding(.vertical, 30)
-                    } else if displayItems.isEmpty {
-                        Text(LanguageManager.shared.l("search.noResults"))
-                            .font(.system(size: 12))
-                            .foregroundStyle(.tertiary)
-                            .padding(.vertical, 30)
-                    }
+                    .padding(.vertical, 4)
+                    .padding(.horizontal, 6)
                 }
-                .padding(.vertical, 4)
-                .padding(.horizontal, 6)
+                .onAppear { scrollProxy = proxy }
+                .onDisappear { scrollProxy = nil }
             }
 
             Divider().opacity(0.3)
             Text(LanguageManager.shared.l("quickpaste.hint"))
-                .font(.system(size: 10))
-                .foregroundStyle(.quaternary)
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .center)
                 .padding(.vertical, 6)
         }
-        .frame(minWidth: 300)
+        .frame(minWidth: 240)
+        .background(DesignSystem.panel)
+        .ignoresSafeArea(.container, edges: .top)
         .background(KeyboardShortcutHandler(
             onNumberPressed: { num in selectAndPaste(at: num) },
             onArrowPressed: { dir in moveHover(dir) },
@@ -307,19 +301,19 @@ struct QuickPasteView: View {
     @ViewBuilder
     private func quickRow(index: Int, item: ClipboardItem) -> some View {
         let isHovered = hoveredIndex == index
-        let rawText = item.displayText
+        let rawText = item.isSensitive ? "" : item.displayText
         let maskedText = (item.type == .text || item.type == .richText) && !item.isSensitive
             ? SecretMasker.masked(rawText) : nil
         let shownText = maskedText ?? rawText
         HStack(spacing: 8) {
-            Text("\(index + 1)")
-                .font(.system(size: 10, weight: .medium, design: .rounded))
-                .foregroundStyle(.quaternary)
-                .frame(width: 16)
-
+            ShelfKey(text: "\(index + 1)")
             SourceAppIcon(bundleID: item.sourceBundleID, size: 12)
 
-            if item.type == .image {
+            if item.isSensitive {
+                Label(LanguageManager.shared.l("item.sensitive.title"), systemImage: "lock.fill")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+            } else if item.type == .image {
                 Image(systemName: "photo")
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
@@ -338,14 +332,6 @@ struct QuickPasteView: View {
                     .font(.system(size: 12))
                     .foregroundStyle(.primary.opacity(0.95))
                     .lineLimit(1)
-            } else if item.isSensitive {
-                Image(systemName: "lock.fill")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.orange.opacity(0.8))
-                Text(LanguageManager.shared.l("item.sensitive.title"))
-                    .font(.system(size: 12))
-                    .lineLimit(1)
-                    .foregroundStyle(.secondary)
             } else {
                 if maskedText != nil {
                     Image(systemName: "eye.slash.fill")
@@ -365,7 +351,7 @@ struct QuickPasteView: View {
 
             if item.isPinned {
                 Image(systemName: "pin.fill")
-                    .font(.system(size: 7))
+                    .font(.system(size: 10))
                     .foregroundColor(.orange.opacity(0.75))
             }
         }
@@ -373,11 +359,13 @@ struct QuickPasteView: View {
         .padding(.vertical, 6)
         .background(
             RoundedRectangle(cornerRadius: 6)
-                .fill(isHovered ? Color.accentColor.opacity(0.1) : Color.clear)
+                .fill(isHovered ? Color.accentColor.opacity(0.16) : Color.clear)
         )
         .contentShape(Rectangle())
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.1), value: isHovered)
         .onHover { hovering in
-            hoveredIndex = hovering ? index : nil
+            if hovering { hoveredIndex = index }
+            else if hoveredIndex == index { hoveredIndex = nil }
         }
         .onTapGesture {
             onPaste(item, false)
@@ -408,6 +396,7 @@ struct QuickPasteView: View {
             newIndex = direction > 0 ? 0 : count - 1
         }
         hoveredIndex = newIndex
+        scrollProxy?.scrollTo(displayItems[newIndex].id)
     }
 
     private func selectAndPaste(at num: Int) {

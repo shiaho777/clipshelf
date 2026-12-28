@@ -129,30 +129,32 @@ struct PreviewSheet: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             } else if item.type == .fileURL {
-                VStack(alignment: .leading, spacing: 8) {
-                    let paths = item.filePaths
-                    ForEach(paths.prefix(20), id: \.self) { path in
-                        HStack(spacing: 8) {
-                            Image(systemName: "doc.fill")
-                                .font(.system(size: 11))
-                                .foregroundStyle(.secondary)
-                            Text(URL(fileURLWithPath: path).lastPathComponent)
-                                .font(.system(size: 12))
-                                .lineLimit(1)
-                            Spacer()
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 8) {
+                        let paths = item.filePaths
+                        ForEach(paths.prefix(20), id: \.self) { path in
+                            HStack(spacing: 8) {
+                                Image(systemName: "doc.fill")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(.secondary)
+                                Text(URL(fileURLWithPath: path).lastPathComponent)
+                                    .font(.system(size: 12))
+                                    .lineLimit(1)
+                                Spacer()
+                            }
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 4)
                         }
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 4)
+                        if paths.count > 20 {
+                            Text(lang.l("list.loadMore", paths.count - 20))
+                                .font(.system(size: DesignSystem.FontSize.caption))
+                                .foregroundStyle(.tertiary)
+                                .padding(.horizontal, DesignSystem.Spacing.xl)
+                        }
+                        Spacer()
                     }
-                    if paths.count > 20 {
-                        Text(lang.l("list.loadMore", paths.count - 20))
-                            .font(.system(size: DesignSystem.FontSize.caption))
-                            .foregroundStyle(.tertiary)
-                            .padding(.horizontal, DesignSystem.Spacing.xl)
-                    }
-                    Spacer()
+                    .padding(.vertical, 12)
                 }
-                .padding(.vertical, 12)
             } else if item.type == .richText, let rtfData = item.rtfData {
                 RTFTextView(rtfData: rtfData)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -167,6 +169,14 @@ struct PreviewSheet: View {
             }
 
             SheetFooter {
+                SourceAppIcon(bundleID: item.sourceBundleID, size: 16)
+                if let name = item.sourceAppName {
+                    Text(name)
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
                 Button {
                     let pb = NSPasteboard.general
                     pb.clearContents()
@@ -205,8 +215,7 @@ struct PreviewSheet: View {
                         .font(.system(size: DesignSystem.FontSize.secondary, weight: .medium))
                 }
                 .buttonStyle(.borderedProminent)
-
-                Spacer()
+                .fixedSize()
             }
         }
         .standardPopupLayout(size: WindowLayout.previewSize)
@@ -232,7 +241,7 @@ struct PreviewSheet: View {
 
     private func openItemExternally() {
         let ws = NSWorkspace.shared
-        var config = NSWorkspace.OpenConfiguration()
+        let config = NSWorkspace.OpenConfiguration()
         config.activates = true
         switch item.type {
         case .image:
@@ -372,6 +381,7 @@ struct EditSheet: View {
                 .padding(DesignSystem.Spacing.lg)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .standardEditorSurface()
+                .padding(12)
 
             SheetFooter {
                 Button(lang.l("button.cancel")) { dismissPopup() }
@@ -381,6 +391,7 @@ struct EditSheet: View {
                     guard let edited = clipboardManager.updateItemContent(item, newContent: editedContent) else { return }
                     if onSaveAndPaste(edited) { dismissPopup() }
                 }
+                .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.defaultAction)
                 .disabled(editedContent.isEmpty)
             }
@@ -393,35 +404,26 @@ struct EditSheet: View {
 struct BottomBarButton: View {
     let icon: String
     var tint: Color = .secondary
-    var label: String? = nil
+    let label: String
     let action: () -> Void
-    @State private var isHovered = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 4) {
-                Image(systemName: icon)
+            ViewThatFits(in: .horizontal) {
+                Label(label, systemImage: icon)
+                    .labelStyle(.titleAndIcon)
                     .font(.system(size: 12, weight: .medium))
-                    .foregroundColor(tint)
-                if let label, !label.isEmpty {
-                    Text(label)
-                        .font(.system(size: 10, weight: .medium))
-                        .foregroundColor(tint)
-                        .lineLimit(1)
-                }
+                    .fixedSize()
+                    .padding(.horizontal, 8)
+                Image(systemName: icon)
+                    .font(.system(size: 14, weight: .medium))
+                    .frame(width: 30)
             }
-            .padding(.horizontal, label == nil ? 0 : 6)
-            .frame(height: 28)
-            .background(
-                RoundedRectangle(cornerRadius: 6)
-                    .fill(isHovered ? Color.primary.opacity(0.06) : Color.clear)
-            )
-            .contentShape(Rectangle())
+            .frame(height: 30)
+            .foregroundStyle(tint)
         }
-        .buttonStyle(.plain)
-        .onHover { hovering in
-            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.15)) { isHovered = hovering }
-        }
+        .buttonStyle(ShelfButtonStyle())
+        .accessibilityLabel(label)
+        .help(label)
     }
 }

@@ -31,7 +31,7 @@ struct SnippetsView: View {
 
             SearchField(
                 text: $searchText,
-                placeholder: lang.l("search.placeholder"),
+                placeholder: lang.l("snippets.search"),
                 size: .compact
             )
 
@@ -41,7 +41,11 @@ struct SnippetsView: View {
                 Spacer()
                 EmptyStateView(
                     icon: searchText.isEmpty ? "text.quote" : "magnifyingglass",
-                    message: snippetManager.snippets.isEmpty ? lang.l("snippets.empty") : lang.l("search.noResults")
+                    message: snippetManager.snippets.isEmpty ? lang.l("snippets.empty") : lang.l("search.noResults"),
+                    actionTitle: snippetManager.snippets.isEmpty ? lang.l("snippets.add") : lang.l("search.clearSearch"),
+                    action: {
+                        if snippetManager.snippets.isEmpty { isAdding = true } else { searchText = "" }
+                    }
                 )
                 Spacer()
             } else {
@@ -85,21 +89,21 @@ private struct SnippetRow: View {
     let snippet: Snippet
     @ObservedObject var lang: LanguageManager
     @State private var isHovered = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         HStack(spacing: 10) {
+            Image(systemName: "text.quote")
+                .foregroundStyle(Color.accentColor)
+                .frame(width: 32, height: 32)
+                .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 9))
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
                     Text(snippet.title)
                         .font(.system(size: 13, weight: .medium))
                         .lineLimit(1)
                     if let shortcut = snippet.shortcut, !shortcut.isEmpty {
-                        Text(shortcut)
-                            .font(.system(size: 10, weight: .medium, design: .monospaced))
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 1)
-                            .background(Capsule().fill(Color.accentColor.opacity(0.12)))
+                        ShelfKey(text: shortcut)
                     }
                 }
                 Text(snippet.content)
@@ -111,7 +115,7 @@ private struct SnippetRow: View {
             if !snippet.category.isEmpty {
                 Text(snippet.category)
                     .font(.system(size: 10))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(.secondary)
             }
         }
         .padding(.horizontal, 10)
@@ -120,6 +124,7 @@ private struct SnippetRow: View {
             RoundedRectangle(cornerRadius: 8)
                 .fill(isHovered ? Color(NSColor.controlBackgroundColor) : .clear)
         )
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isHovered)
         .onHover { isHovered = $0 }
     }
 }
@@ -140,24 +145,29 @@ struct SnippetEditSheet: View {
         VStack(spacing: 0) {
             SheetHeader(lang.l(isEditing ? "snippets.edit" : "snippets.add"), onClose: { dismissPopup() })
 
-            Form {
-                TextField(lang.l("snippets.field.title"), text: $title)
-                TextField(lang.l("snippets.field.shortcut"), text: $shortcut)
-                    .font(.system(.body, design: .monospaced))
-                TextField(lang.l("snippets.field.category"), text: $category)
-                Section {
-                    TextEditor(text: $content)
-                        .font(.system(size: 13))
-                        .frame(minHeight: 80)
-                        .standardEditorSurface()
-                    Text(lang.l("snippets.variables"))
-                        .font(.system(size: 10, design: .monospaced))
-                        .foregroundStyle(.tertiary)
-                        .fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: 12) {
+                VStack(spacing: 0) {
+                    snippetField("snippets.field.title", icon: "textformat", text: $title)
+                    Divider()
+                    snippetField("snippets.field.shortcut", icon: "keyboard", text: $shortcut)
+                    Divider()
+                    snippetField("snippets.field.category", icon: "folder", text: $category)
                 }
+                .padding(.horizontal, 12)
+                .shelfSurface()
+                TextEditor(text: $content)
+                    .font(.system(size: 13))
+                    .lineSpacing(3)
+                    .padding(8)
+                    .frame(minHeight: 80)
+                    .standardEditorSurface()
+                    .accessibilityLabel(lang.l("snippets.content"))
+                Text(lang.l("snippets.variables"))
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .formStyle(.grouped)
-            .padding(.horizontal, DesignSystem.Spacing.xs)
+            .padding(16)
 
             SheetFooter {
                 Spacer()
@@ -167,6 +177,7 @@ struct SnippetEditSheet: View {
                     saveSnippet()
                     dismissPopup()
                 }
+                .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.return)
                 .disabled(title.isEmpty || content.isEmpty)
             }
@@ -180,6 +191,18 @@ struct SnippetEditSheet: View {
                 shortcut = s.shortcut ?? ""
             }
         }
+    }
+
+    private func snippetField(_ key: String, icon: String, text: Binding<String>) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: icon)
+                .foregroundStyle(.secondary)
+                .frame(width: 18)
+            TextField(lang.l(key), text: text)
+                .textFieldStyle(.plain)
+                .accessibilityLabel(lang.l(key))
+        }
+        .frame(height: 36)
     }
 
     private func saveSnippet() {

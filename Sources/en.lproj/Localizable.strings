@@ -2,7 +2,12 @@
 "filter.text" = "Text";
 "filter.image" = "Image";
 
-"search.placeholder" = "Search...";
+"snippets.content" = "Snippet content";
+"snippets.search" = "Search snippets, categories or shortcuts";
+"apps.search" = "Search apps or bundle IDs";
+"app.title" = "ClipShelf";
+"filter.source" = "Source";
+"search.placeholder" = "Search clipboard history";
 "search.noResults" = "No matching results";
 "search.clearSearch" = "Clear Search";
 "search.results.more" = "%d+ found";
@@ -201,7 +206,7 @@
 "preview.imageFailed" = "Image could not be loaded";
 
 "quickpaste.title" = "Quick Paste";
-"quickpaste.hint" = "1–9 paste · ↑↓ navigate · ↵ select · Esc close";
+"quickpaste.hint" = "⌘1–9 paste · ↑↓ navigate · ↵ select · Esc close";
 "hotkey.quickPaste" = "Quick Paste Shortcut";
 
 "paste.failed.noTarget" = "No target app is available. Switch to the destination app and try again.";

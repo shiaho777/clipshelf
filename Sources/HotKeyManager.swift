@@ -224,18 +224,16 @@ struct HotKeyRecorderView: View {
     @ObservedObject var lang = LanguageManager.shared
     
     var body: some View {
-        HStack {
-            Text(lang.l(label))
-            Spacer()
+        SettingsRow(label: lang.l(label)) {
             Button(action: { isRecording.toggle() }) {
                 Text(isRecording ? lang.l("hotkey.recording") : hotKey.displayString)
                     .frame(minWidth: 80)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
-                    .background(isRecording ? Color.red.opacity(0.2) : Color.gray.opacity(0.2))
-                    .cornerRadius(6)
+                    .font(.system(size: 12, weight: .medium, design: .rounded))
+                    .background(Color.primary.opacity(0.065), in: RoundedRectangle(cornerRadius: 7))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(ShelfButtonStyle(selected: isRecording))
         }
         .background(
             HotKeyRecorderHelper(isRecording: $isRecording, hotKey: $hotKey)

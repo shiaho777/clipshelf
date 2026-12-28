@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-29
+
+### Changed
+- History, search, source filters, Quick Paste, settings and popup editors now share updated layouts for light and dark appearances. Hover actions keep row heights stable, and animations respect Reduce Motion.
+- Opening Settings from the menu bar goes straight to the settings page. Keyboard navigation keeps the selected Quick Paste entry visible, with the correct Command-number hints.
+- Locked content stays hidden in row actions, drag previews, accessibility labels and Quick Paste. Regular expression replacements can be configured independently of other rule actions.
+
 ## [1.3.10] - 2026-12-29
 
 ### Changed

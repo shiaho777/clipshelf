@@ -39,18 +39,21 @@ final class StatusItemController {
             keyEquivalent: ""
         )
         open.target = self
+        open.image = NSImage(systemSymbolName: "doc.on.clipboard", accessibilityDescription: nil)
         let settings = NSMenuItem(
             title: lang.l("settings.title"),
             action: #selector(StatusItemController.menuSettings(_:)),
             keyEquivalent: ","
         )
         settings.target = self
+        settings.image = NSImage(systemSymbolName: "gearshape", accessibilityDescription: nil)
         let quit = NSMenuItem(
             title: lang.l("status.menu.quit"),
             action: #selector(StatusItemController.menuQuit(_:)),
             keyEquivalent: "q"
         )
         quit.target = self
+        quit.image = NSImage(systemSymbolName: "power", accessibilityDescription: nil)
         menu.addItem(open)
         menu.addItem(settings)
         menu.addItem(.separator())

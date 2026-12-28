@@ -59,7 +59,7 @@ struct AccessibilityPermissionBanner: View {
         if !isTrusted {
             HStack(spacing: 6) {
                 Image(systemName: "exclamationmark.shield.fill")
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.system(size: 13, weight: .medium))
                     .foregroundColor(.orange)
                 Text(lang.l("permission.banner.message"))
                     .font(.system(size: 11))
@@ -72,8 +72,9 @@ struct AccessibilityPermissionBanner: View {
                     }
                 }
                 .font(.system(size: 11, weight: .medium))
-                .buttonStyle(.plain)
-                .foregroundColor(.accentColor)
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .fixedSize()
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
@@ -92,38 +93,44 @@ struct AccessibilityPermissionBanner: View {
 
 struct NoticeBanner: View {
     @ObservedObject private var notifier = UserNotifier.shared
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var lang = LanguageManager.shared
 
     var body: some View {
-        if let notice = notifier.latest {
-            HStack(spacing: 6) {
-                Image(systemName: notice.kind == .warning ? "exclamationmark.triangle.fill" : "info.circle.fill")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundColor(notice.kind == .warning ? .orange : .accentColor)
-                Text(notice.message)
-                    .font(.system(size: 11))
-                    .lineLimit(2)
-                    .foregroundStyle(.primary.opacity(0.9))
-                Spacer(minLength: 4)
-                Button {
-                    notifier.dismiss()
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 9, weight: .medium))
-                        .foregroundStyle(.tertiary)
+        Group {
+            if let notice = notifier.latest {
+                HStack(spacing: 6) {
+                    Image(systemName: notice.kind == .warning ? "exclamationmark.triangle.fill" : "info.circle.fill")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundColor(notice.kind == .warning ? .orange : .accentColor)
+                    Text(notice.message)
+                        .font(.system(size: 11))
+                        .lineLimit(2)
+                        .foregroundStyle(.primary.opacity(0.9))
+                    Spacer(minLength: 4)
+                    Button {
+                        notifier.dismiss()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 24, height: 24)
+                    }
+                    .buttonStyle(ShelfButtonStyle())
+                    .accessibilityLabel(lang.l("button.cancel"))
                 }
-                .buttonStyle(.plain)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(
+                    RoundedRectangle(cornerRadius: 8)
+                        .fill((notice.kind == .warning ? Color.orange : Color.accentColor).opacity(0.1))
+                )
+                .padding(.horizontal, 12)
+                .padding(.vertical, 4)
+                .transition(.opacity.combined(with: .offset(y: -4)))
+                .accessibilityLabel(notice.message)
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6)
-            .background(
-                RoundedRectangle(cornerRadius: 8)
-                    .fill((notice.kind == .warning ? Color.orange : Color.accentColor).opacity(0.1))
-            )
-            .padding(.horizontal, 12)
-            .padding(.vertical, 4)
-            .transition(.opacity.combined(with: .move(edge: .top)))
-            .accessibilityLabel(notice.message)
         }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: notifier.latest)
     }
 }

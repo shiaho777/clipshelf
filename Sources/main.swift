@@ -26,6 +26,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 #endif
     private var clickMonitor: Any?
     private var isPanelAnimating = false
+    private let navigation = PanelNavigation()
+    private var pendingSettings = false
     private let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "ClipShelf", category: "App")
     private var queueObserver: Any?
 
@@ -175,7 +177,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         panel.level = .floating
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.isFloatingPanel = true
-        panel.appearance = NSAppearance(named: .darkAqua)
         panel.minSize = minPanelSize
         panel.maxSize = maxPanelSize
         let hostingView = NSHostingView(
@@ -191,21 +192,14 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     self.hidePanel()
                     target?.activate(options: .activateIgnoringOtherApps)
                 },
-                onOpenSettings: { [weak self] in self?.openSettings() },
-                onOpenRulesTest: { [weak self] in self?.openSettings(tab: 1) }
+                navigation: navigation
             )
             .environmentObject(FrontmostAppInfo.shared)
         )
         if let contentView = panel.contentView {
-            let vibrantView = NSVisualEffectView(frame: contentView.bounds)
-            vibrantView.material = .hudWindow
-            vibrantView.blendingMode = .behindWindow
-            vibrantView.state = .active
-            vibrantView.autoresizingMask = [.width, .height]
             hostingView.sizingOptions = []
             hostingView.frame = contentView.bounds
             hostingView.autoresizingMask = [.width, .height]
-            contentView.addSubview(vibrantView)
             contentView.addSubview(hostingView)
         } else {
             panel.contentView = hostingView
@@ -214,10 +208,12 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         return panel
     }
 
-    func openSettings(tab: Int = 0) {
-        if tab > 0 {
-            UserDefaults.standard.set(tab, forKey: "_settingsRequestedTab")
+    func openSettings() {
+        if isPanelAnimating {
+            pendingSettings = true
+            return
         }
+        navigation.openSettings()
         showPanel()
     }
 
@@ -320,7 +316,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         panel.contentView?.layoutSubtreeIfNeeded()
         panel.animateClipboardContent(appearing: true)
         NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = 0.18
+            ctx.duration = ShelfMotion.open
             ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
             panel.animator().alphaValue = 1
         }
@@ -355,7 +351,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         panel.animateClipboardContent(appearing: false)
         NSAnimationContext.runAnimationGroup({ ctx in
-            ctx.duration = 0.12
+            ctx.duration = ShelfMotion.close
             ctx.timingFunction = CAMediaTimingFunction(name: .easeIn)
             panel.animator().alphaValue = 0
         }, completionHandler: { [weak self] in
@@ -369,6 +365,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 if self.panel != nil {
                     panel.alphaValue = 1
                 }
+                if self.pendingSettings {
+                    self.pendingSettings = false
+                    self.openSettings()
+                }
             }
         })
     }
@@ -377,6 +377,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         guard let panel, !panel.isVisible, !isPanelAnimating, !PopupPresentation.hasVisiblePopup else { return }
         self.panel = nil
         autoreleasepool { panel.disposeClipboardPanel() }
+        if navigation.showsSettings { navigation.showsSettings = false }
         ImageCache.shared.clearAll()
         ClipboardItem.clearFilePathCache()
         ClipboardItemRow.clearCaches()
