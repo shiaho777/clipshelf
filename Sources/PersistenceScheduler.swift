@@ -43,6 +43,12 @@ final class PersistenceScheduler<T> {
         queue.sync { persist(value) }
     }
 
+    func flushPending() {
+        queue.sync {
+            if let id = lock.withLock({ pending?.id }) { persistPending(id) }
+        }
+    }
+
     func cancel() {
         lock.withLock {
             pending?.work.cancel()
@@ -54,3 +60,5 @@ final class PersistenceScheduler<T> {
         lock.withLock { pending != nil }
     }
 }
+
+extension PersistenceScheduler: @unchecked Sendable where T: Sendable {}

@@ -8,21 +8,24 @@ final class SemanticSearchService {
 
     private let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "ClipShelf",
                                 category: "SemanticSearch")
-    private static let queue = DispatchQueue(label: "SemanticSearch.embedding", qos: .utility)
 
+    private let modelLock = NSLock()
     private let sentenceModel: NLEmbedding?
-    private let wordModel: NLEmbedding?
+    private static let wordModel = NLEmbedding.wordEmbedding(for: .english)
     private let dimension: Int
 
     private let queryEmbeddingCache = NSCache<NSString, QueryVectorBox>()
 
-    var isAvailable: Bool { sentenceModel != nil || wordModel != nil }
+    var isAvailable: Bool { sentenceModel != nil || Self.wordModel != nil }
 
     static func isLikelyEnglishQuery(_ query: String) -> Bool {
-        let letters = query.unicodeScalars.filter { CharacterSet.letters.contains($0) }
-        guard !letters.isEmpty else { return false }
-        let asciiLetters = letters.filter { $0.isASCII }
-        return Double(asciiLetters.count) / Double(letters.count) >= 0.8
+        var letters = 0
+        var asciiLetters = 0
+        for scalar in query.unicodeScalars where CharacterSet.letters.contains(scalar) {
+            letters += 1
+            if scalar.isASCII { asciiLetters += 1 }
+        }
+        return letters > 0 && Double(asciiLetters) / Double(letters) >= 0.8
     }
 
     private final class QueryVectorBox {
@@ -34,54 +37,33 @@ final class SemanticSearchService {
         queryEmbeddingCache.countLimit = 32
         queryEmbeddingCache.totalCostLimit = 128 * 1024
         sentenceModel = NLEmbedding.sentenceEmbedding(for: .english)
-        wordModel = NLEmbedding.wordEmbedding(for: .english)
-        if let s = sentenceModel {
-            dimension = s.dimension
-        } else if let w = wordModel {
-            dimension = w.dimension
-        } else {
-            dimension = 0
-        }
+        dimension = sentenceModel?.dimension ?? Self.wordModel?.dimension ?? 0
     }
 
     func computeEmbedding(for text: String) -> [Float32]? {
-        guard !text.isEmpty, dimension > 0 else { return nil }
+        guard dimension > 0 else { return nil }
+        return ClipboardEmbeddingPolicy.embedding(for: text, encode: encodeSegment)
+    }
+
+    private func encodeSegment(_ text: String) -> [Float32]? {
+        modelLock.lock()
+        defer { modelLock.unlock() }
+        guard !Task.isCancelled else { return nil }
 
         if let model = sentenceModel,
            let vector = model.vector(for: text) {
             return vector.map { Float32($0) }
         }
 
-        if let model = wordModel {
+        if let model = Self.wordModel {
             return averageWordEmbedding(text: text, model: model)
         }
         return nil
     }
 
-    static func scheduleEmbeddingBatch(
-        _ candidates: [(id: UUID, content: String)],
-        store: SQLiteHistoryStore,
-        onNewEmbeddings: @escaping ([UUID: [Float32]]) -> Void
-    ) {
-        guard !candidates.isEmpty else { return }
-        queue.async {
-            let service = SemanticSearchService.shared
-            guard service.isAvailable else { return }
-            var fresh: [UUID: [Float32]] = [:]
-            for item in candidates {
-                guard let vector = autoreleasepool(invoking: { service.computeEmbedding(for: item.content) }) else { continue }
-                store.saveEmbedding(vector, for: item.id)
-                fresh[item.id] = vector
-            }
-            if !fresh.isEmpty {
-                DispatchQueue.main.async { [fresh] in onNewEmbeddings(fresh) }
-            }
-        }
-    }
-
     func semanticSearch(query: String,
-                        embeddings: [UUID: [Float32]],
-                        itemByID: [UUID: ClipboardItem],
+                        embeddings: [UUID: ClipboardVector],
+                        itemByID: ClipboardItemLookup,
                         limit: Int = 20) -> [ClipboardItem] {
         guard isAvailable, !query.isEmpty, !embeddings.isEmpty else { return [] }
 
@@ -93,8 +75,7 @@ final class SemanticSearchService {
 
         for (id, vec) in embeddings {
             guard let item = itemByID[id] else { continue }
-            guard vec.count == queryVec.count else { continue }
-            let score = cosineSimilarity(queryVec, queryNorm, vec)
+            let score = vec.withValues { cosineSimilarity(queryVec, queryNorm, $0) }
             if score > 0.35 { scored.append((item, score)) }
         }
 
@@ -152,10 +133,13 @@ final class SemanticSearchService {
     }
 
     private func cosineSimilarity(_ a: [Float32], _ aNorm: Float32,
-                                  _ b: [Float32]) -> Float32 {
+                                  _ b: UnsafeBufferPointer<Float32>) -> Float32 {
+        guard b.count == a.count, let base = b.baseAddress else { return 0 }
         var dot: Float32 = 0
-        vDSP_dotpr(a, 1, b, 1, &dot, vDSP_Length(a.count))
-        let bNorm = l2Norm(b)
+        var square: Float32 = 0
+        vDSP_dotpr(a, 1, base, 1, &dot, vDSP_Length(a.count))
+        vDSP_svesq(base, 1, &square, vDSP_Length(b.count))
+        let bNorm = sqrt(square)
         let denom = aNorm * bNorm
         return denom > 1e-6 ? dot / denom : 0
     }

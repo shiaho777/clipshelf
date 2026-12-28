@@ -2,7 +2,6 @@ import SwiftUI
 import AppKit
 
 struct KeyboardShortcutHandler: NSViewRepresentable {
-    var onNumberPressed: ((Int) -> Void)? = nil
     var onArrowPressed: ((Int) -> Void)? = nil
     var onEnterPressed: ((Bool) -> Void)? = nil
     var onEscPressed: (() -> Void)? = nil
@@ -12,7 +11,6 @@ struct KeyboardShortcutHandler: NSViewRepresentable {
     
     func makeNSView(context: Context) -> KeyboardHandlerView {
         let view = KeyboardHandlerView()
-        view.onNumberPressed = onNumberPressed
         view.onArrowPressed = onArrowPressed
         view.onEnterPressed = onEnterPressed
         view.onEscPressed = onEscPressed
@@ -23,7 +21,6 @@ struct KeyboardShortcutHandler: NSViewRepresentable {
     }
     
     func updateNSView(_ nsView: KeyboardHandlerView, context: Context) {
-        nsView.onNumberPressed = onNumberPressed
         nsView.onArrowPressed = onArrowPressed
         nsView.onEnterPressed = onEnterPressed
         nsView.onEscPressed = onEscPressed
@@ -34,7 +31,6 @@ struct KeyboardShortcutHandler: NSViewRepresentable {
 }
 
 class KeyboardHandlerView: NSView {
-    var onNumberPressed: ((Int) -> Void)?
     var onArrowPressed: ((Int) -> Void)?
     var onEnterPressed: ((Bool) -> Void)?
     var onEscPressed: (() -> Void)?
@@ -48,10 +44,18 @@ class KeyboardHandlerView: NSView {
         super.viewDidMoveToWindow()
         NotificationCenter.default.removeObserver(self, name: NSWindow.didBecomeKeyNotification, object: nil)
         guard let window else { return }
+        (window as? FloatingPanel)?.shortcuts = self
         NotificationCenter.default.addObserver(
             self, selector: #selector(windowFocusChanged),
             name: NSWindow.didBecomeKeyNotification, object: window
         )
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if let panel = window as? FloatingPanel, panel.shortcuts === self {
+            panel.shortcuts = nil
+        }
+        super.viewWillMove(toWindow: newWindow)
     }
 
     @objc private func windowFocusChanged() {
@@ -62,29 +66,38 @@ class KeyboardHandlerView: NSView {
     }
 
     override func keyDown(with event: NSEvent) {
-        let keyCode = event.keyCode
-        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        let characters = event.charactersIgnoringModifiers ?? ""
-
-        if keyCode == 126 { onArrowPressed?(-1); return }
-        if keyCode == 125 { onArrowPressed?(1); return }
-        if keyCode == 36 || keyCode == 76 {
-            onEnterPressed?(flags.contains(.shift))
-            return
+        if !handleShortcut(event, editing: false) {
+            super.keyDown(with: event)
         }
-        if keyCode == 53 { onEscPressed?(); return }
-        if keyCode == 48 { onTabPressed?(); return }
-        if keyCode == 49 && flags.isEmpty { onSpacePressed?(); return }
-        if keyCode == 14 && flags.isEmpty { onEditPressed?(); return }
+    }
 
-        if flags.contains(.command) {
-            let keyMap: [UInt16: Int] = [18: 1, 19: 2, 20: 3, 21: 4, 23: 5, 22: 6, 26: 7, 28: 8, 25: 9]
-            if let num = keyMap[keyCode] {
-                onNumberPressed?(num)
-                return
-            }
+    func handleShortcut(_ event: NSEvent, editing: Bool) -> Bool {
+        let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        let code = event.keyCode
+        if (code == 36 || code == 76), flags.isEmpty || flags == .shift, let onEnterPressed {
+            onEnterPressed(flags.contains(.shift))
+            return true
         }
-
-        super.keyDown(with: event)
+        guard flags.isEmpty else { return false }
+        switch code {
+        case 126, 125:
+            guard let onArrowPressed else { return false }
+            onArrowPressed(code == 126 ? -1 : 1)
+        case 53:
+            guard let onEscPressed else { return false }
+            onEscPressed()
+        case 48:
+            guard let onTabPressed else { return false }
+            onTabPressed()
+        case 49:
+            guard !editing, let onSpacePressed else { return false }
+            onSpacePressed()
+        case 14:
+            guard !editing, let onEditPressed else { return false }
+            onEditPressed()
+        default:
+            return false
+        }
+        return true
     }
 }

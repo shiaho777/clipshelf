@@ -16,6 +16,7 @@ final class ClipboardPersistenceCoordinator {
     private let snapshotScheduler: PersistenceScheduler<[ClipboardItem]>
     private let usageSnapshotScheduler: PersistenceScheduler<[ClipboardItem]>
     private var pendingUseCountPersistByID: [UUID: Int] = [:]
+    private var savingUseCounts: [UUID: Int] = [:]
     private var pendingUseCountFlushWork: DispatchWorkItem?
     private let useCountDebounce: TimeInterval
     private let sensitiveFailureReporter = SensitiveFailureReporter()
@@ -53,13 +54,16 @@ final class ClipboardPersistenceCoordinator {
         self.usageSnapshotScheduler = PersistenceScheduler(queue: queue, debounce: usageSnapshotDebounce, persist: persistBlock)
     }
 
-    func upsert(_ item: ClipboardItem) {
+    func upsert(_ item: ClipboardItem, onPersisted: (@MainActor (UUID, Bool) -> Void)? = nil) {
         let store = historyStore
         let log = logger
         let reporter = sensitiveFailureReporter
         incrementalQueue.async {
             do {
-                _ = try store.upsertItem(item)
+                let persisted = try store.upsertItem(item)
+                if let onPersisted {
+                    DispatchQueue.main.async { [id = item.id] in onPersisted(id, persisted) }
+                }
             } catch {
                 log.error("Failed to upsert clipboard item: \(error.localizedDescription)")
                 if item.isSensitive {
@@ -69,19 +73,34 @@ final class ClipboardPersistenceCoordinator {
         }
     }
 
-    func delete(ids: Set<UUID>) {
+    func delete(ids: Set<UUID>, onCommitted: (@MainActor () -> Void)? = nil) {
         guard !ids.isEmpty else { return }
         let store = historyStore
         let log = logger
         incrementalQueue.async {
-            do { _ = try store.deleteItems(ids: ids) }
-            catch { log.error("Failed to delete clipboard items: \(error.localizedDescription)") }
+            do {
+                if try store.deleteItems(ids: ids), store is SQLiteHistoryStore, let onCommitted {
+                    DispatchQueue.main.async { onCommitted() }
+                }
+            } catch {
+                log.error("Failed to delete clipboard items: \(error.localizedDescription)")
+            }
         }
+    }
+
+    var pendingUseCounts: [UUID: Int] {
+        if savingUseCounts.isEmpty { return pendingUseCountPersistByID }
+        if pendingUseCountPersistByID.isEmpty { return savingUseCounts }
+        return savingUseCounts.merging(pendingUseCountPersistByID) { _, latest in latest }
+    }
+
+    func pendingUseCount(for id: UUID) -> Int? {
+        pendingUseCountPersistByID[id] ?? savingUseCounts[id]
     }
 
     func scheduleUseCount(id: UUID, useCount: Int) {
         pendingUseCountPersistByID[id] = useCount
-        pendingUseCountFlushWork?.cancel()
+        guard pendingUseCountFlushWork == nil else { return }
         let work = DispatchWorkItem { [weak self] in
             self?.flushUseCounts()
         }
@@ -91,12 +110,22 @@ final class ClipboardPersistenceCoordinator {
 
     func flushUseCounts() {
         let pending = pendingUseCountPersistByID
-        pendingUseCountPersistByID.removeAll(keepingCapacity: true)
+        pendingUseCountPersistByID.removeAll()
         pendingUseCountFlushWork = nil
         guard !pending.isEmpty else { return }
         let store = historyStore
         let log = logger
-        incrementalQueue.async {
+        savingUseCounts.merge(pending) { _, latest in latest }
+        incrementalQueue.async { [weak self] in
+            defer {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    for (id, value) in pending where self.savingUseCounts[id] == value {
+                        self.savingUseCounts.removeValue(forKey: id)
+                    }
+                    if self.savingUseCounts.isEmpty { self.savingUseCounts.removeAll() }
+                }
+            }
             do { _ = try store.updateUseCounts(pending) }
             catch { log.error("Failed to update clipboard item use counts: \(error.localizedDescription)") }
         }
@@ -122,6 +151,19 @@ final class ClipboardPersistenceCoordinator {
         waitForIncrementalIdle()
         usageSnapshotScheduler.cancel()
         snapshotScheduler.flush(items)
+    }
+
+    @MainActor
+    func drainForTransfer() async {
+        pendingUseCountFlushWork?.cancel()
+        flushUseCounts()
+        await withCheckedContinuation { continuation in
+            incrementalQueue.async { [snapshotScheduler, usageSnapshotScheduler] in
+                snapshotScheduler.flushPending()
+                usageSnapshotScheduler.flushPending()
+                continuation.resume()
+            }
+        }
     }
 
     func waitForIncrementalIdle() {

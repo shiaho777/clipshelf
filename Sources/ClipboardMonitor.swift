@@ -60,7 +60,7 @@ final class ClipboardMonitor {
     private var currentAppName: String?
     private var previousBundleID: String?
     private var lastActivationChange: Date = .distantPast
-    private static let maxImageBytes = 64 * 1024 * 1024
+    static let maxImageBytes = 64 * 1024 * 1024
     private static let concealedTypes: Set<NSPasteboard.PasteboardType> = [
         .init("org.nspasteboard.ConcealedType"),
         .init("org.nspasteboard.TransientType"),

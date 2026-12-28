@@ -87,12 +87,12 @@ enum CodeHighlighter {
 
         static let `default` = Theme(
             plain: NSColor.labelColor,
-            keyword: NSColor(red: 0.69, green: 0.18, blue: 0.38, alpha: 1),
-            string: NSColor(red: 0.20, green: 0.55, blue: 0.30, alpha: 1),
-            number: NSColor(red: 0.78, green: 0.45, blue: 0.10, alpha: 1),
+            keyword: NSColor.systemPink,
+            string: NSColor.systemGreen,
+            number: NSColor.systemOrange,
             comment: NSColor.secondaryLabelColor,
-            type: NSColor(red: 0.30, green: 0.40, blue: 0.75, alpha: 1),
-            attribute: NSColor(red: 0.50, green: 0.35, blue: 0.65, alpha: 1)
+            type: NSColor.systemBlue,
+            attribute: NSColor.systemPurple
         )
     }
 

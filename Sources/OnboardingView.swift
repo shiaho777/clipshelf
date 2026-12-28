@@ -10,14 +10,11 @@ struct OnboardingView: View {
         ("doc.on.clipboard", "onboarding.step1.title", "onboarding.step1.desc"),
         ("magnifyingglass", "onboarding.step2.title", "onboarding.step2.desc"),
         ("keyboard", "onboarding.step3.title", "onboarding.step3.desc"),
-        ("lock.shield", "onboarding.step4.title", "onboarding.step4.desc"),
     ]
 
     var body: some View {
         VStack(spacing: 0) {
-            Spacer()
-
-            VStack(spacing: 20) {
+            VStack(spacing: 12) {
                 let step = steps[currentStep]
 
                 ZStack {
@@ -29,16 +26,14 @@ struct OnboardingView: View {
                                 endPoint: .bottomTrailing
                             )
                         )
-                        .frame(width: 76, height: 76)
+                        .frame(width: 60, height: 60)
                     RoundedRectangle(cornerRadius: 20, style: .continuous)
                         .stroke(Color.accentColor.opacity(0.3), lineWidth: 1)
-                        .frame(width: 76, height: 76)
+                        .frame(width: 60, height: 60)
                     Image(systemName: step.icon)
-                        .font(.system(size: 32, weight: .medium))
+                        .font(.system(size: 26, weight: .medium))
                         .foregroundStyle(Color.accentColor)
                 }
-                .id(currentStep)
-                .transition(.scale(scale: 0.85).combined(with: .opacity))
 
                 Text(lang.l(step.titleKey))
                     .font(.system(size: 16, weight: .semibold))
@@ -53,18 +48,31 @@ struct OnboardingView: View {
                     .frame(maxWidth: 260)
             }
             .padding(.horizontal, 24)
-
-            Spacer()
+            .id(currentStep)
+            .transition(reduceMotion ? .identity : .opacity.combined(with: .offset(y: 5)))
+            .padding(.bottom, 18)
 
             HStack(spacing: 6) {
-                ForEach(0..<steps.count, id: \.self) { i in
-                    Capsule()
-                        .fill(i == currentStep ? Color.accentColor : Color.primary.opacity(0.15))
-                        .frame(width: i == currentStep ? 18 : 6, height: 6)
+                ForEach(steps.indices, id: \.self) { i in
+                    Button {
+                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
+                            currentStep = i
+                        }
+                    } label: {
+                        Capsule()
+                            .fill(i == currentStep ? Color.accentColor : Color.primary.opacity(0.18))
+                            .frame(width: i == currentStep ? 18 : 6, height: 6)
+                            .frame(minWidth: 14, minHeight: 20)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(lang.l(steps[i].titleKey))
+                    .accessibilityAddTraits(i == currentStep ? .isSelected : [])
+                    .help(lang.l(steps[i].titleKey))
                 }
             }
             .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.8), value: currentStep)
-            .padding(.bottom, 16)
+            .padding(.bottom, 10)
 
             Button {
                 if currentStep < steps.count - 1 {
@@ -84,7 +92,7 @@ struct OnboardingView: View {
             .buttonStyle(.borderedProminent)
             .controlSize(.large)
             .padding(.horizontal, 40)
-            .padding(.bottom, 20)
+
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }

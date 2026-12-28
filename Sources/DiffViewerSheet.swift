@@ -7,18 +7,16 @@ struct DiffViewerSheet: View {
     let itemB: ClipboardItem
     @Environment(\.popupWindowDismiss) private var dismissPopup
 
-    private var hunks: [DiffHunk] {
-        DiffEngine.diff(old: itemA.content, new: itemB.content)
-    }
-
-    private var deletionCount: Int {
-        hunks.filter { if case .delete = $0.operation { return true }; return false }.count
-    }
-    private var insertionCount: Int {
-        hunks.filter { if case .insert = $0.operation { return true }; return false }.count
-    }
-
     var body: some View {
+        let hunks = DiffEngine.diff(old: itemA.content, new: itemB.content)
+        let insertionCount = hunks.reduce(0) { count, hunk in
+            if case .insert = hunk.operation { return count + 1 }
+            return count
+        }
+        let deletionCount = hunks.reduce(0) { count, hunk in
+            if case .delete = hunk.operation { return count + 1 }
+            return count
+        }
         VStack(spacing: 0) {
             SheetHeader(lang.l("diff.title"), onClose: { dismissPopup() })
 
@@ -28,9 +26,11 @@ struct DiffViewerSheet: View {
                         DiffLineView(hunk: hunk)
                     }
                 }
-                .padding(.vertical, 4)
+                .padding(.vertical, 8)
+                .textSelection(.enabled)
             }
-            .frame(minHeight: 200, maxHeight: 380)
+            .frame(maxHeight: .infinity)
+            .background(Color(NSColor.textBackgroundColor).opacity(0.55))
 
             SheetFooter {
                 HStack(spacing: DesignSystem.Spacing.md) {
@@ -42,16 +42,16 @@ struct DiffViewerSheet: View {
                         .foregroundColor(.red.opacity(0.85))
                 }
                 Spacer()
-                Button(lang.l("diff.copy")) { copyDiffToClipboard() }
-                    .font(.system(size: DesignSystem.FontSize.caption, weight: .medium))
-                    .buttonStyle(.plain)
-                    .foregroundColor(.accentColor)
+                Button { copyDiffToClipboard(hunks) } label: {
+                    Label(lang.l("diff.copy"), systemImage: "doc.on.doc")
+                }
+                .buttonStyle(.bordered)
             }
         }
         .standardPopupLayout()
     }
 
-    private func copyDiffToClipboard() {
+    private func copyDiffToClipboard(_ hunks: [DiffHunk]) {
         let diffText = hunks.map { hunk -> String in
             switch hunk.operation {
             case .equal(let l):  return "  " + l
@@ -76,7 +76,7 @@ private struct DiffLineView: View {
                 .padding(.vertical, 2)
 
             Text(hunk.line.isEmpty ? " " : hunk.line)
-                .font(.system(size: 11, design: .monospaced))
+                .font(.system(size: 12, design: .monospaced))
                 .foregroundColor(textColor)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.vertical, 2)

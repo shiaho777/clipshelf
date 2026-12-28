@@ -16,10 +16,26 @@ enum FilterType: Equatable, Hashable {
         }
     }
 
-    var isAppFilter: Bool {
-        if case .app = self { return true }
-        return false
+    static func currentApp(bundleID: String?, name: String?) -> FilterType? {
+        guard let bundleID, !bundleID.isEmpty else { return nil }
+        return .app(bundleID: bundleID, name: name.flatMap { $0.isEmpty ? nil : $0 } ?? bundleID)
     }
+
+    var symbol: String {
+        switch self {
+        case .all: return "square.grid.2x2.fill"
+        case .text: return "text.alignleft"
+        case .image: return "photo"
+        case .app: return "app"
+        }
+    }
+
+    var sourceID: String? {
+        guard case .app(let bundleID, _) = self else { return nil }
+        return bundleID
+    }
+
+    var isAppFilter: Bool { sourceID != nil }
 
     func matches(_ item: ClipboardItem) -> Bool {
         switch self {
@@ -28,6 +44,16 @@ enum FilterType: Equatable, Hashable {
         case .image: return item.type == .image
         case .app(let bundleID, _): return item.sourceBundleID == bundleID
         }
+    }
+}
+
+struct IndexedClipboardItems: RandomAccessCollection {
+    let items: [ClipboardItem]
+    var startIndex: Int { items.startIndex }
+    var endIndex: Int { items.endIndex }
+
+    subscript(position: Int) -> (offset: Int, element: ClipboardItem) {
+        (position, items[position])
     }
 }
 
@@ -59,10 +85,33 @@ enum ClipboardListPaginator {
 
 @MainActor
 final class ClipboardPanelSearch: ObservableObject {
-    @Published private(set) var page = Page(items: [], hasMore: false, totalCount: 0, highlights: [:])
+    @Published private(set) var page: Page
     @Published private(set) var isSearching = false
     private var pending: Task<Void, Never>?
     private var visibleCount = renderPageSize
+
+    init(initialItems: [ClipboardItem] = []) {
+        page = Self.recentPage(initialItems, limit: Self.renderPageSize)
+    }
+
+    private nonisolated static func recentPage(_ items: [ClipboardItem], limit: Int) -> Page {
+        let page = ClipboardListPaginator.page(from: items, visibleCount: limit) { _ in true }
+        return Page(items: page.items, hasMore: page.hasMore, totalCount: items.count, highlighter: nil)
+    }
+
+    func reveal(_ id: UUID, in items: [ClipboardItem]) -> Int? {
+        cancel()
+        let index = items.firstIndex { $0.id == id }
+        visibleCount = max(Self.renderPageSize, (index ?? 0) + 1)
+        page = Self.recentPage(items, limit: visibleCount)
+        return index
+    }
+
+    func dismiss() {
+        cancel()
+        visibleCount = Self.renderPageSize
+        page = Page(items: [], hasMore: false, totalCount: 0, highlighter: nil)
+    }
 
     func cancel() {
         pending?.cancel()
@@ -85,10 +134,11 @@ final class ClipboardPanelSearch: ObservableObject {
             onUpdate(page)
             return
         }
+        let deadline = ContinuousClock.now + .milliseconds(150)
         isSearching = true
-        if reset { page = Page(items: [], hasMore: false, totalCount: 0, highlights: [:]) }
+        if reset { page = Page(items: [], hasMore: false, totalCount: 0, highlighter: nil) }
         pending = Task { [weak self] in
-            if debounce { try? await Task.sleep(nanoseconds: 150_000_000) }
+            if debounce { try? await Task.sleep(until: deadline, clock: .continuous) }
             guard !Task.isCancelled else { return }
             let result = await ClipboardSearchService.inBackground {
                 Self.computePage(snapshot: snapshot, query: query, filter: filter, visibleCount: count)
@@ -119,7 +169,7 @@ final class ClipboardPanelSearch: ObservableObject {
         let items: [ClipboardItem]
         let hasMore: Bool
         let totalCount: Int
-        let highlights: [UUID: Set<Int>]
+        let highlighter: FuzzySearch.Highlighter?
     }
 
     nonisolated static func computePage(
@@ -129,31 +179,20 @@ final class ClipboardPanelSearch: ObservableObject {
         visibleCount: Int
     ) -> Page {
         if query.isEmpty && filter == .all {
-            let page = ClipboardListPaginator.page(from: snapshot.items, visibleCount: visibleCount) { _ in true }
-            return Page(
-                items: page.items, hasMore: page.hasMore, totalCount: snapshot.items.count, highlights: [:]
-            )
+            return recentPage(snapshot.items, limit: visibleCount)
         }
         let predicate: ((ClipboardItem) -> Bool)? = filter == .all ? nil : filter.matches
         let searched = ClipboardSearchService.search(
-            query, limit: visibleCount + 1, where: predicate, snapshot: snapshot
+            query, limit: visibleCount + 1, where: predicate, snapshot: snapshot.forPanel()
         )
         let hasMore = searched.count > visibleCount
         let page = Array(searched.prefix(visibleCount))
-        var map: [UUID: Set<Int>] = [:]
         let terms = FuzzySearch.parseQuery(query).textTokens.joined(separator: " ")
-        for item in page {
-            if Task.isCancelled { break }
-            let displayText = item.type == .image ? (item.ocrText ?? "") : item.displayText
-            if let indices = FuzzySearch.matchedIndices(query: terms, in: displayText) {
-                map[item.id] = indices
-            }
-        }
         return Page(
             items: page,
             hasMore: hasMore,
             totalCount: hasMore ? page.count + 1 : page.count,
-            highlights: map
+            highlighter: FuzzySearch.Highlighter(terms)
         )
     }
 }

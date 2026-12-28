@@ -80,10 +80,59 @@ struct ContentDetector {
     
     private static let analysisCache: NSCache<NSString, ContentDetectionBox> = {
         let cache = NSCache<NSString, ContentDetectionBox>()
-        cache.countLimit = 1024
+        cache.countLimit = 512
+        cache.totalCostLimit = 512 * 1024
         return cache
     }()
     
+    static func looksLikeCode(_ text: String) -> Bool {
+        var nonemptyLines = 0
+        var inLine = false
+        for scalar in text.unicodeScalars {
+            if CharacterSet.newlines.contains(scalar) {
+                inLine = false
+            } else if !inLine && !CharacterSet.whitespaces.contains(scalar) {
+                nonemptyLines += 1
+                if nonemptyLines == 2 { break }
+                inLine = true
+            }
+        }
+        guard nonemptyLines == 2 else { return false }
+
+        if isLikelyJSON(text) { return false }
+
+        let lower = text.lowercased()
+
+        let strong = [
+            "func ", "def ", "export ", "const ",
+            "return ", "if (", "for (", "while (",
+            "#!/", "#include", "#import",
+            "public class", "private class", "protected class",
+            "public func", "private func", "async def",
+            "fn ", "void ", "int main",
+            "console.log", "system.out", "std::",
+            "lambda ", "yield ", "try:", "except:",
+            "let mut ", "impl ", "#pragma"
+        ]
+        if strong.contains(where: { lower.contains($0) }) { return true }
+
+        let weak = ["->", "=>", "//", "/*", "*/", "};", ":: "]
+        let weakCount = weak.filter { text.contains($0) }.count
+        return weakCount >= 3
+    }
+
+    static func isLikelyJSON(_ text: String) -> Bool {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard (t.hasPrefix("{") && t.hasSuffix("}")) ||
+              (t.hasPrefix("[") && t.hasSuffix("]")) else { return false }
+        return (try? JSONSerialization.jsonObject(with: Data(t.utf8))) != nil
+    }
+
+    static func clearCaches() {
+        analysisCache.removeAllObjects()
+        filePathCache.removeAllObjects()
+    }
+
     static func analyze(_ text: String) -> ContentDetectionResult {
         let prefix = text.prefix(2_049)
         guard prefix.count <= 2_048 else { return .empty }
@@ -101,7 +150,7 @@ struct ContentDetector {
             url: detectURL(in: trimmed),
             filePath: detectFilePath(in: trimmed)
         )
-        analysisCache.setObject(ContentDetectionBox(result), forKey: cacheKey)
+        analysisCache.setObject(ContentDetectionBox(result), forKey: cacheKey, cost: trimmed.utf8.count * 2)
         return result
     }
     

@@ -7,6 +7,26 @@ final class FuzzySearchTests: XCTestCase {
         contents.map { ClipboardItem(content: $0, type: .text) }
     }
 
+    func testLongUnicodeSubsequencesAndReusableHighlights() throws {
+        let prefix = String(repeating: "汉字🌍", count: 80)
+        let items = makeItems([prefix + "İ…K K", prefix + "i x y k", prefix + "K I", prefix + "山川水"])
+        XCTAssertEqual(FuzzySearch.search("ik", in: items).map(\.id), [items[0].id, items[1].id])
+        XCTAssertEqual(FuzzySearch.search("山水", in: items).map(\.id), [items[3].id])
+        let highlight = try XCTUnwrap(FuzzySearch.Highlighter("山水 K"))
+        XCTAssertEqual(highlight.matchedIndices(in: "🌲山水 k"), [1, 2, 4])
+        XCTAssertEqual(highlight.matchedIndices(in: "K 山川水"), [0, 2, 4])
+        XCTAssertNil(highlight.matchedIndices(in: "山水"))
+        XCTAssertNil(FuzzySearch.Highlighter("   "))
+    }
+
+    func testRequiredUncasedBytesRespectIndependentTokensAndCaseExpansion() {
+        let items = makeItems(["第3章 42 Kelvin", "3章 24", "第2章 43", "42 第3章 İ", "4章 第3节 2"])
+        XCTAssertEqual(Set(FuzzySearch.search("42 第3章", in: items).map(\.id)), [items[0].id, items[3].id])
+        XCTAssertEqual(FuzzySearch.search("K 4章", in: items).count, 0)
+        XCTAssertEqual(FuzzySearch.search("K3", in: makeItems(["K-3", "K-4"])).map(\.content), ["K-3"])
+        XCTAssertEqual(FuzzySearch.search("42 i", in: [items[3]]).count, 1)
+    }
+
     func testEmptyQueryReturnsAll() {
         let items = makeItems(["a", "b", "c"])
         let results = FuzzySearch.search("", in: items)

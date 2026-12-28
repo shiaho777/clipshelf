@@ -17,17 +17,15 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var panel: FloatingPanel?
     var clipboardManager: ClipboardManager!
     let hotKeyManager = HotKeyManager.shared
-    var pasteQueue: PasteQueue!
-    var snippetManager: SnippetManager!
-    var snippetExpansionMonitor: SnippetExpansionMonitor?
     private var panelTarget: NSRunningApplication?
 #if canImport(Sparkle)
     private let updaterController = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: nil, userDriverDelegate: nil)
 #endif
     private var clickMonitor: Any?
     private var isPanelAnimating = false
+    private let navigation = PanelNavigation()
+    private var pendingSettings = false
     private let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "ClipShelf", category: "App")
-    private var queueObserver: Any?
 
     private let minPanelSize = NSSize(width: 300, height: 400)
     private let maxPanelSize = NSSize(width: 600, height: 800)
@@ -52,9 +50,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         clipboardManager = ClipboardManager()
         restoreLaunchAtLoginIfNeeded()
-        pasteQueue = PasteQueue.shared
-        snippetManager = SnippetManager()
-        checkAccessibilityPermission()
         
         statusItemController.install(target: self, action: #selector(togglePanel))
         statusItemController.onOpenPanel = { [weak self] in self?.showPanel() }
@@ -69,56 +64,14 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         hotKeyManager.onMainHotKey = { [weak self] in
             self?.togglePanel()
         }
-        hotKeyManager.onQueueHotKey = { [weak self] in
-            self?.pasteNextFromQueue()
-        }
-        hotKeyManager.onQuickPasteHotKey = { [weak self] in
-            self?.toggleQuickPaste()
-        }
-        
+
         registerGlobalHotKey()
-
-        if UserDefaults.standard.object(forKey: "snippetExpansionEnabled") == nil {
-            UserDefaults.standard.set(true, forKey: "snippetExpansionEnabled")
-        }
-        let expansionEnabled = NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
-            .map { _ in UserDefaults.standard.bool(forKey: "snippetExpansionEnabled") }
-            .prepend(UserDefaults.standard.bool(forKey: "snippetExpansionEnabled"))
-            .removeDuplicates()
-        snippetManager.$snippets
-            .map(SnippetExpansionMonitor.hasShortcut)
-            .removeDuplicates()
-            .combineLatest(expansionEnabled)
-            .map { $0 && $1 }
-            .removeDuplicates()
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] needed in
-                guard let self else { return }
-                if needed {
-                    let monitor = SnippetExpansionMonitor(snippetManager: self.snippetManager)
-                    self.snippetExpansionMonitor = monitor
-                    monitor.start()
-                } else {
-                    self.snippetExpansionMonitor?.stop()
-                    self.snippetExpansionMonitor = nil
-                }
-            }
-            .store(in: &cancellables)
-
-        queueObserver = NotificationCenter.default.addObserver(
-            forName: .init("PasteQueueChanged"), object: nil, queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor [weak self] in self?.updateStatusBarBadge() }
-        }
-        pasteQueue.objectWillChange.sink { [weak self] _ in
-            DispatchQueue.main.async { self?.updateStatusBarBadge() }
-        }.store(in: &cancellables)
 
         clipboardManager.$lastSmartPasteDescription
             .compactMap { $0 }
             .receive(on: DispatchQueue.main)
             .sink { [weak self] adapterName in
-                self?.showSmartPasteBadge(adapterName)
+                self?.statusItemController.showSmartPasteBadge(adapterName)
             }
             .store(in: &cancellables)
 
@@ -137,9 +90,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
         }
 
-        UserNotifier.shared.setBadgeRestore { [weak self] in
-            self?.updateStatusBarBadge()
-        }
         hotKeyManager.onRegistrationConflict = { [weak self] displayString in
             guard self != nil else { return }
             UserNotifier.shared.show(
@@ -150,11 +100,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
     
-    func applicationDidBecomeActive(_ notification: Notification) {
-        guard let monitor = snippetExpansionMonitor, !monitor.isActive, AXIsProcessTrusted() else { return }
-        monitor.start()
-    }
-
     private func makePanel() -> FloatingPanel {
         let savedSize = loadPanelSize()
         let panel = FloatingPanel(
@@ -164,6 +109,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             defer: false
         )
         panel.isReleasedWhenClosed = false
+        panel.isRestorable = false
         panel.standardWindowButton(.closeButton)?.isEnabled = true
         panel.standardWindowButton(.miniaturizeButton)?.isEnabled = false
         panel.standardWindowButton(.zoomButton)?.isEnabled = false
@@ -174,55 +120,36 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         panel.level = .floating
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.isFloatingPanel = true
-        panel.appearance = NSAppearance(named: .darkAqua)
         panel.minSize = minPanelSize
         panel.maxSize = maxPanelSize
-        let controller = NSHostingController(
+        let hostingView = NSHostingView(
             rootView: MenuBarView(
                 clipboardManager: clipboardManager,
-                snippetManager: snippetManager,
-                onPaste: { [weak self] item, plain in
-                    self?.pasteFromPanel(item, asPlainText: plain) ?? false
+                onCopy: { [weak self] item, plain in
+                    self?.copyFromPanel(item, asPlainText: plain) ?? false
                 },
-                onQueuePrepared: { [weak self] in
-                    guard let self else { return }
-                    let target = self.panelTarget
-                    self.hidePanel()
-                    target?.activate(options: .activateIgnoringOtherApps)
-                },
-                onOpenSettings: { [weak self] in self?.openSettings() },
-                onOpenRulesTest: { [weak self] in self?.openSettings(tab: 1) }
+                navigation: navigation
             )
             .environmentObject(FrontmostAppInfo.shared)
         )
         if let contentView = panel.contentView {
-            let vibrantView = NSVisualEffectView(frame: contentView.bounds)
-            vibrantView.material = .hudWindow
-            vibrantView.blendingMode = .behindWindow
-            vibrantView.state = .active
-            vibrantView.autoresizingMask = [.width, .height]
-            let hostingView = controller.view
-            hostingView.translatesAutoresizingMaskIntoConstraints = false
-            hostingView.layer?.backgroundColor = .clear
-            contentView.addSubview(vibrantView)
+            hostingView.sizingOptions = []
+            hostingView.frame = contentView.bounds
+            hostingView.autoresizingMask = [.width, .height]
             contentView.addSubview(hostingView)
-            NSLayoutConstraint.activate([
-                hostingView.topAnchor.constraint(equalTo: contentView.topAnchor),
-                hostingView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
-                hostingView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
-                hostingView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor)
-            ])
         } else {
-            panel.contentViewController = controller
+            panel.contentView = hostingView
         }
 
         return panel
     }
 
-    func openSettings(tab: Int = 0) {
-        if tab > 0 {
-            UserDefaults.standard.set(tab, forKey: "_settingsRequestedTab")
+    func openSettings() {
+        if isPanelAnimating {
+            pendingSettings = true
+            return
         }
+        navigation.openSettings()
         showPanel()
     }
 
@@ -238,18 +165,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             var hotKeyID = EventHotKeyID()
             GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID), nil, MemoryLayout<EventHotKeyID>.size, nil, &hotKeyID)
             
-            if hotKeyID.signature == HotKeyManager.mainHotKeySignature {
-                DispatchQueue.main.async {
-                    appDelegate.hotKeyManager.onMainHotKey?()
-                }
-            } else if hotKeyID.signature == HotKeyManager.queueHotKeySignature {
-                DispatchQueue.main.async {
-                    appDelegate.hotKeyManager.onQueueHotKey?()
-                }
-            } else if hotKeyID.signature == HotKeyManager.quickPasteHotKeySignature {
-                DispatchQueue.main.async {
-                    appDelegate.hotKeyManager.onQuickPasteHotKey?()
-                }
+            guard hotKeyID.signature == HotKeyManager.mainHotKeySignature,
+                  hotKeyID.id == HotKeyManager.mainHotKeyID else { return OSStatus(eventNotHandledErr) }
+            DispatchQueue.main.async {
+                appDelegate.hotKeyManager.onMainHotKey?()
             }
             return noErr
         }
@@ -260,8 +179,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             logger.error("Failed to install global hotkey event handler: \(installStatus, privacy: .public)")
         }
         hotKeyManager.reregisterMainHotKey()
-        hotKeyManager.reregisterQueueHotKey()
-        hotKeyManager.reregisterQuickPasteHotKey()
     }
     
     @objc func togglePanel() {
@@ -283,23 +200,14 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         return false
     }
 
-    private func currentPasteTarget() -> NSRunningApplication? {
-        if let front = NSWorkspace.shared.frontmostApplication,
-           front.processIdentifier != ProcessInfo.processInfo.processIdentifier {
-            return front
-        }
-        if QuickPastePanel.shared.isVisible { return QuickPastePanel.shared.targetApp }
-        return panel?.isVisible == true ? panelTarget : nil
-    }
-
     private func showPanel() {
         guard let button = statusItemController.statusItem?.button, !isPanelAnimating else { return }
         if let panel, panel.isVisible {
             panel.makeKeyAndOrderFront(nil)
             return
         }
-        panelTarget = currentPasteTarget()
-        QuickPastePanel.shared.hide(restoreFocus: false)
+        let front = NSWorkspace.shared.frontmostApplication
+        panelTarget = front?.processIdentifier == ProcessInfo.processInfo.processIdentifier ? nil : front
         FrontmostAppInfo.shared.bundleID = panelTarget?.bundleIdentifier
         FrontmostAppInfo.shared.appName = panelTarget?.localizedName
 
@@ -309,7 +217,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             self.clipboardManager.cleanupOldItems()
         }
 
-        let panel = self.panel ?? makePanel()
+        if panel == nil { clipboardManager.prefetchThumbnails(for: clipboardManager.items) }
+        let panel = self.panel ?? autoreleasepool { makePanel() }
         self.panel = panel
         let buttonRect = button.window?.convertToScreen(button.convert(button.bounds, to: nil)) ?? .zero
         let panelSize = panel.frame.size
@@ -321,19 +230,12 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         panel.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
 
-        let originalFrame = panel.frame
-        let shrunkFrame = NSRect(
-            x: originalFrame.midX - originalFrame.width * 0.48,
-            y: originalFrame.maxY - originalFrame.height * 0.96,
-            width: originalFrame.width * 0.96,
-            height: originalFrame.height * 0.96
-        )
-        panel.setFrame(shrunkFrame, display: false)
+        panel.contentView?.layoutSubtreeIfNeeded()
+        panel.animateClipboardContent(appearing: true)
         NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = 0.18
+            ctx.duration = ShelfMotion.open
             ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
             panel.animator().alphaValue = 1
-            panel.animator().setFrame(originalFrame, display: true)
         }
 
         if let clickMonitor { NSEvent.removeMonitor(clickMonitor) }
@@ -364,18 +266,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             NSEvent.removeMonitor(monitor)
             clickMonitor = nil
         }
-        let originalFrame = panel.frame
-        let shrunkFrame = NSRect(
-            x: originalFrame.midX - originalFrame.width * 0.48,
-            y: originalFrame.maxY - originalFrame.height * 0.94,
-            width: originalFrame.width * 0.96,
-            height: originalFrame.height * 0.94
-        )
+        panel.animateClipboardContent(appearing: false)
         NSAnimationContext.runAnimationGroup({ ctx in
-            ctx.duration = 0.12
+            ctx.duration = ShelfMotion.close
             ctx.timingFunction = CAMediaTimingFunction(name: .easeIn)
             panel.animator().alphaValue = 0
-            panel.animator().setFrame(shrunkFrame, display: true)
         }, completionHandler: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self else { return }
@@ -385,8 +280,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 self.isPanelAnimating = false
                 self.releaseHiddenPanel()
                 if self.panel != nil {
-                    panel.setFrame(originalFrame, display: false)
                     panel.alphaValue = 1
+                }
+                if self.pendingSettings {
+                    self.pendingSettings = false
+                    self.openSettings()
                 }
             }
         })
@@ -394,80 +292,26 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     
     private func releaseHiddenPanel() {
         guard let panel, !panel.isVisible, !isPanelAnimating, !PopupPresentation.hasVisiblePopup else { return }
-        panel.contentView = nil
         self.panel = nil
+        autoreleasepool { panel.disposeClipboardPanel() }
+        if navigation.showsSettings { navigation.showsSettings = false }
         ImageCache.shared.clearAll()
+        ClipboardItem.clearFilePathCache()
+        ClipboardItemRow.clearCaches()
+        ContentDetector.clearCaches()
+        clipboardManager.releaseUnusedMemory()
     }
 
-    private func pasteFromPanel(_ item: ClipboardItem, asPlainText: Bool) -> Bool {
-        clipboardManager.pasteCoordinator.paste(
-            item, to: panelTarget, asPlainText: asPlainText, beforeSending: hidePanel
-        )
-    }
-
-    func pasteFromShortcut(_ item: ClipboardItem, asPlainText: Bool) -> Bool {
-        clipboardManager.pasteCoordinator.paste(
-            item, to: currentPasteTarget(), asPlainText: asPlainText, beforeSending: {
-                if panel?.isVisible == true { hidePanel() }
-                QuickPastePanel.shared.hide(restoreFocus: false)
-            }
-        )
-    }
-
-    func pasteNextFromQueue() {
-        clipboardManager.pasteCoordinator.pasteNext(from: pasteQueue, to: currentPasteTarget())
-    }
-
-    func toggleQuickPaste() {
-        if QuickPastePanel.shared.isVisible {
-            QuickPastePanel.shared.hide()
-        } else {
-            let target = currentPasteTarget()
-            if panel?.isVisible == true { hidePanel() }
-            QuickPastePanel.shared.show(clipboardManager: clipboardManager, target: target)
+    private func copyFromPanel(_ item: ClipboardItem, asPlainText: Bool) -> Bool {
+        let previousApp = panelTarget
+        guard clipboardManager.copyToClipboard(
+            item, asPlainText: asPlainText, formattingFor: previousApp?.bundleIdentifier
+        ) else { return false }
+        hidePanel()
+        if NSApp.isActive {
+            previousApp?.activate(options: .activateIgnoringOtherApps)
         }
-    }
-
-    private func updateStatusBarBadge() {
-        guard let button = statusItemController.statusItem?.button else { return }
-        guard !statusItemController.isShowingSmartPasteBadge else { return }
-        if pasteQueue.stackMode {
-            button.image = NSImage(
-                systemSymbolName: "square.stack.3d.up.fill",
-                accessibilityDescription: LanguageManager.shared.l("queue.stackMode")
-            )
-            button.title = pasteQueue.remaining > 0 ? "\(pasteQueue.remaining)" : ""
-        } else if pasteQueue.isActive {
-            button.image = NSImage(
-                systemSymbolName: "doc.on.clipboard.fill",
-                accessibilityDescription: LanguageManager.shared.l("status.item.normalDescription")
-            )
-            button.title = "\(pasteQueue.remaining)"
-        } else {
-            button.image = NSImage(
-                systemSymbolName: "doc.on.clipboard",
-                accessibilityDescription: LanguageManager.shared.l("status.item.normalDescription")
-            )
-            button.title = ""
-        }
-    }
-
-    @MainActor
-    private func showSmartPasteBadge(_ adapterName: String) {
-        guard !pasteQueue.isActive else { return }
-        statusItemController.showSmartPasteBadge(adapterName)
-        Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 2_000_000_000)
-            guard let self else { return }
-            self.clipboardManager.lastSmartPasteDescription = nil
-            self.updateStatusBarBadge()
-        }
-    }
-    
-    func checkAccessibilityPermission() {
-        guard !AXIsProcessTrusted() else { return }
-        let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
-        _ = AXIsProcessTrustedWithOptions(options)
+        return true
     }
 
     private func renderPreviewImages(to directory: String) {
@@ -492,7 +336,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
         }
         render(
-            MenuBarView(clipboardManager: clipboardManager, snippetManager: snippetManager),
+            MenuBarView(clipboardManager: clipboardManager),
             size: NSSize(width: 340, height: 520),
             name: "preview-history.png"
         )
@@ -502,7 +346,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             name: "preview-onboarding.png"
         )
         render(
-            SettingsEmbeddedView(clipboardManager: clipboardManager, snippetManager: snippetManager, onBack: {}),
+            SettingsEmbeddedView(clipboardManager: clipboardManager, onBack: {}),
             size: NSSize(width: 340, height: 520),
             name: "preview-settings.png"
         )

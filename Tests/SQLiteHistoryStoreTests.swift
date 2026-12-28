@@ -1,4 +1,5 @@
 import XCTest
+import SQLite3
 @testable import ClipShelf
 
 final class SQLiteHistoryStoreTests: XCTestCase {
@@ -18,6 +19,24 @@ final class SQLiteHistoryStoreTests: XCTestCase {
         super.tearDown()
     }
 
+    func testDeletedIDsProtectAgainstLateWritesButDoNotSurviveReopening() throws {
+        let old = ClipboardItem(content: "removed")
+        let pending = ClipboardItem(content: "never committed")
+        let kept = ClipboardItem(content: "kept")
+        try store.saveItems([old, kept])
+        XCTAssertTrue(try store.deleteItems(ids: [old.id, pending.id]))
+        XCTAssertTrue(store.wasDeleted(old.id))
+        XCTAssertFalse(store.wasDeleted(kept.id))
+        XCTAssertFalse(try store.saveItems([old, pending, kept]))
+        XCTAssertFalse(try store.upsertItem(old))
+        XCTAssertTrue(try store.insertImportedItems([pending]).isEmpty)
+        XCTAssertNil(store.useCount(for: old.id))
+        XCTAssertEqual(try store.loadItems().map(\.id), [kept.id])
+        store = SQLiteHistoryStore(storageDirectory: tempDir)
+        XCTAssertFalse(store.wasDeleted(old.id))
+        XCTAssertEqual(try store.insertImportedItems([old]).map(\.id), [old.id])
+    }
+
     func testEmptyOCRResultSurvivesReopenWithoutSchedulingMoreWork() throws {
         let empty = ClipboardItem(type: .image, imageFileName: "empty.png", ocrText: "")
         let pending = ClipboardItem(type: .image, imageFileName: "pending.png")
@@ -26,6 +45,70 @@ final class SQLiteHistoryStoreTests: XCTestCase {
         let rows = try reopened.loadItems()
         XCTAssertEqual(rows.first { $0.id == empty.id }?.ocrText, "")
         XCTAssertEqual(ClipboardHistoryMaintenance.ocrMigrationCandidateIDs(in: rows, limit: 24), [pending.id])
+    }
+
+    func testLargeRichPayloadSurvivesSnapshotsAndSameSizeReplacement() throws {
+        let text = String(repeating: "local history 样例 ", count: 1000)
+        let first = Data(repeating: 65, count: 128 * 1024)
+        var replacement = first
+        replacement[65535] = 66
+        var item = ClipboardItem(content: text, rtfData: first, type: .richText)
+        XCTAssertTrue(try store.saveItems([item]))
+        XCTAssertFalse(try store.saveItems([item]))
+        item.rtfData = replacement
+        XCTAssertTrue(try store.saveItems([item]))
+        let reopened = SQLiteHistoryStore(storageDirectory: tempDir)
+        let loaded = try XCTUnwrap(reopened.loadItems(limit: 1).first)
+        XCTAssertLessThan(loaded.storedRTFByteCount, first.count / 4)
+        XCTAssertEqual(loaded.rtfData, replacement)
+        XCTAssertEqual(loaded.content, text)
+        XCTAssertFalse(try reopened.saveItems([loaded]))
+        var candidates = [ClipboardItem]()
+        try reopened.visitSearchCandidates(excluding: []) { candidates.append($0); return true }
+        XCTAssertEqual(candidates.map(\.content), [text])
+        XCTAssertNil(candidates.first?.rtfData)
+        XCTAssertEqual(try reopened.loadItems(ids: [item.id])[item.id]?.rtfData, replacement)
+    }
+
+    func testFailedDeletionRollsBackSessionMarkerAndKeepsUsage() throws {
+        var original = ClipboardItem(content: "retained", useCount: 7)
+        try store.saveItems([original])
+        var connection: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(store.dbURL.path, &connection), SQLITE_OK)
+        defer { sqlite3_close(connection) }
+        let trigger = """
+        CREATE TRIGGER reject_delete BEFORE DELETE ON clipboard_items
+        BEGIN SELECT RAISE(ABORT, 'stop'); END
+        """
+        XCTAssertEqual(sqlite3_exec(connection, trigger, nil, nil, nil), SQLITE_OK)
+        XCTAssertThrowsError(try store.deleteItems(ids: [original.id]))
+        XCTAssertFalse(store.wasDeleted(original.id))
+        XCTAssertEqual(store.useCount(for: original.id), 7)
+        original.content = "saved after failure"
+        XCTAssertTrue(try store.upsertItem(original))
+        XCTAssertEqual(try store.loadItem(id: original.id)?.content, original.content)
+    }
+
+    func testBulkMergeRollsBackSpilledPagesAndPreservesConflictingRows() throws {
+        let original = ClipboardItem(content: "preserved", type: .text)
+        try store.saveItems([original])
+        var connection: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(store.dbURL.path, &connection), SQLITE_OK)
+        defer { sqlite3_close(connection) }
+        let trigger = """
+        CREATE TRIGGER abort_last BEFORE INSERT ON clipboard_items
+        WHEN new.content='stop' BEGIN SELECT RAISE(ABORT, 'stop'); END
+        """
+        XCTAssertEqual(sqlite3_exec(connection, trigger, nil, nil, nil), SQLITE_OK)
+        let bytes = Data(repeating: 65, count: 128 * 1024)
+        let batch = (0..<32).map { ClipboardItem(content: "record \($0)", rtfData: bytes, type: .richText) }
+        let bad = ClipboardItem(content: "stop", type: .text)
+        XCTAssertThrowsError(try store.insertImportedItems(batch + [bad]))
+        XCTAssertEqual(try store.loadItems().map(\.id), [original.id])
+        let conflict = ClipboardItem(id: original.id, content: "overwritten", type: .text)
+        XCTAssertEqual(try store.insertImportedItems(batch + [conflict]).count, batch.count)
+        XCTAssertEqual(try store.loadItem(id: original.id)?.content, original.content)
+        XCTAssertEqual(try store.itemCount(), 33)
     }
 
     func testEmptyLoad() throws {

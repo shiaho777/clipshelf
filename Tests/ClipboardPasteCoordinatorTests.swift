@@ -4,26 +4,6 @@ import XCTest
 
 @MainActor
 final class ClipboardPasteCoordinatorTests: XCTestCase {
-    private final class Target: ClipboardPasteTarget {
-        let bundleIdentifier: String?
-        var isTerminated = false
-        var sends = 0
-        var fail: (() -> Void)?
-        var inspect: (() -> Void)?
-        var isCurrent: (() -> Bool)?
-
-        init(_ bundleID: String?) {
-            bundleIdentifier = bundleID
-        }
-
-        func sendPaste(whileCurrent: @escaping () -> Bool, onFailure: @escaping () -> Void) {
-            isCurrent = whileCurrent
-            inspect?()
-            sends += 1
-            fail = onFailure
-        }
-    }
-
     private let board = NSPasteboard(name: .init("ClipShelf.PasteTests.\(UUID())"))
     private let url = ClipboardItem(content: "https://www.example.org/path")
     private var smart = true
@@ -38,78 +18,82 @@ final class ClipboardPasteCoordinatorTests: XCTestCase {
         super.tearDown()
     }
 
-    func testFirstPasteAndChangingTargetsUseTheSameTargetForFormatAndSend() {
-        let markdown = Target("md.obsidian")
-        let mail = Target("com.apple.mail")
-        let unknown = Target(nil)
-        var closed = false
-        markdown.inspect = { [board] in
-            XCTAssertTrue(closed)
-            XCTAssertEqual(board.string(forType: .string), "[example.org](https://www.example.org/path)")
-        }
-        XCTAssertTrue(coordinator.paste(url, to: markdown, beforeSending: { closed = true }))
-        XCTAssertTrue(coordinator.paste(url, to: mail))
+    func testCopyWorksWithoutAnyTargetAndUsesOnlyRequestedFormatting() {
+        XCTAssertTrue(coordinator.copy(url))
+        XCTAssertEqual(board.string(forType: .string), url.content)
+        XCTAssertTrue(coordinator.copy(url, formattingFor: "md.obsidian"))
+        XCTAssertEqual(board.string(forType: .string), "[example.org](https://www.example.org/path)")
+        XCTAssertTrue(coordinator.copy(url, formattingFor: "com.apple.mail"))
         XCTAssertNotNil(board.data(forType: .html))
-        XCTAssertTrue(coordinator.paste(url, to: unknown))
+        XCTAssertTrue(coordinator.copy(url))
         XCTAssertEqual(board.string(forType: .string), url.content)
         XCTAssertNil(board.data(forType: .html))
-        XCTAssertEqual([markdown.sends, mail.sends, unknown.sends], [1, 1, 1])
-        XCTAssertEqual(writes, 3)
+        XCTAssertEqual(writes, 4)
     }
 
-    func testPlainTextCopyOnlyAndDisabledAdaptation() {
-        let target = Target("md.obsidian")
+    func testPlainTextAndDisabledFormattingPreserveOriginalText() {
         let rich = ClipboardItem(content: url.content, rtfData: Data("rtf".utf8), type: .richText)
-        XCTAssertTrue(coordinator.paste(rich, to: target, asPlainText: true))
+        XCTAssertTrue(coordinator.copy(rich, asPlainText: true, formattingFor: "md.obsidian"))
         XCTAssertNil(board.data(forType: .rtf))
         XCTAssertEqual(board.string(forType: .string), url.content)
         XCTAssertTrue(coordinator.copy(rich))
         XCTAssertEqual(board.data(forType: .rtf), rich.rtfData)
-        XCTAssertEqual(board.string(forType: .string), url.content)
         smart = false
-        XCTAssertTrue(coordinator.paste(url, to: target))
+        XCTAssertTrue(coordinator.copy(rich, formattingFor: "md.obsidian"))
+        XCTAssertEqual(board.data(forType: .rtf), rich.rtfData)
+        XCTAssertTrue(coordinator.copy(url, formattingFor: "md.obsidian"))
         XCTAssertEqual(board.string(forType: .string), url.content)
-        XCTAssertEqual(target.sends, 2)
     }
 
-    func testQueueAdaptsAndRestoresItemOnDeliveryFailure() {
-        let queue = PasteQueue()
-        let target = Target("md.obsidian")
-        let next = ClipboardItem(content: "next")
-        queue.enqueue([url, next])
-        coordinator.pasteNext(from: queue, to: target)
-        XCTAssertEqual(board.string(forType: .string), "[example.org](https://www.example.org/path)")
-        XCTAssertEqual(queue.remaining, 1)
-        target.fail?()
-        XCTAssertEqual(queue.pendingItemsPrefix(2), [url, next])
-        coordinator.pasteNext(from: queue, to: Target("com.apple.mail"))
-        XCTAssertNotNil(board.data(forType: .html))
-        XCTAssertEqual(queue.dequeueNext(), next)
+    func testCopyPreservesLinksCommandsCodeAndWhitespace() {
+        let samples = [
+            "https://www.example.org/path?q=abc&lang=zh#top",
+            "  echo \"$HOME\" | grep 'a & b'  \n",
+            "func hello() {\r\n\tprint(\"你好\")\r\n}\r\n",
+            " \t<Text> & e\u{301} 👩‍💻\n\n"
+        ]
+        smart = false
+        for text in samples {
+            XCTAssertTrue(coordinator.copy(ClipboardItem(content: text), formattingFor: "com.apple.Terminal"))
+            XCTAssertEqual(board.string(forType: .string).map { Data($0.utf8) }, Data(text.utf8))
+            XCTAssertNil(board.data(forType: .html))
+            XCTAssertNil(board.data(forType: .rtf))
+        }
+        XCTAssertEqual(writes, samples.count)
     }
 
-    func testNewCopyInvalidatesPendingPaste() {
-        let target = Target("md.obsidian")
-        XCTAssertTrue(coordinator.paste(url, to: target))
-        XCTAssertEqual(target.isCurrent?(), true)
-        board.clearContents()
-        board.setString("new clipboard", forType: .string)
-        XCTAssertEqual(target.isCurrent?(), false)
+    func testOnlyExplicitPlainTextCopyDropsRichFormatting() {
+        let data = Data(#"{\rtf1\ansi\b example}"#.utf8)
+        let rich = ClipboardItem(content: "example", rtfData: data, type: .richText)
+        XCTAssertTrue(coordinator.copy(rich))
+        XCTAssertEqual(board.string(forType: .string), rich.content)
+        XCTAssertEqual(board.data(forType: .rtf), data)
+        XCTAssertTrue(coordinator.copy(rich, asPlainText: true))
+        XCTAssertEqual(board.string(forType: .string), rich.content)
+        XCTAssertNil(board.data(forType: .rtf))
+        XCTAssertTrue(coordinator.copy(rich))
+        XCTAssertEqual(board.data(forType: .rtf), data)
     }
 
-    func testNoTargetAndFailedWriteDoNotSendOrConsumeQueue() {
-        let queue = PasteQueue()
-        let target = Target("md.obsidian")
-        let image = ClipboardItem(type: .image)
-        queue.enqueue([image, url])
+    func testOnlyExplicitPlainTextCopyConvertsFilesToPaths() {
+        let paths = ["/tmp/A B.txt", "/tmp/文件.txt"]
+        let item = ClipboardItem(content: ClipboardContentCodec.encodeFilePaths(paths), type: .fileURL)
+        XCTAssertTrue(coordinator.copy(item))
+        XCTAssertEqual(board.pasteboardItems?.compactMap { entry in
+            entry.string(forType: .fileURL).flatMap { URL(string: $0)?.path }
+        }, paths)
+        XCTAssertTrue(coordinator.copy(item, asPlainText: true))
+        XCTAssertEqual(board.string(forType: .string), paths.joined(separator: "\n"))
+        XCTAssertNil(board.data(forType: .fileURL))
+    }
+
+    func testUnavailableImageLeavesPreviousCopyUntouched() {
         board.clearContents()
         board.setString("untouched", forType: .string)
-        coordinator.pasteNext(from: queue, to: nil)
-        coordinator.pasteNext(from: queue, to: target)
-        target.isTerminated = true
-        XCTAssertFalse(coordinator.paste(url, to: target))
+        let revision = board.changeCount
+        XCTAssertFalse(coordinator.copy(ClipboardItem(type: .image)))
+        XCTAssertEqual(board.changeCount, revision)
         XCTAssertEqual(board.string(forType: .string), "untouched")
-        XCTAssertEqual(queue.pendingItemsPrefix(2), [image, url])
         XCTAssertEqual(writes, 0)
-        XCTAssertEqual(target.sends, 0)
     }
 }

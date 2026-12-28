@@ -2,7 +2,26 @@
 "filter.text" = "Text";
 "filter.image" = "Image";
 
-"search.placeholder" = "Search...";
+"apps.search" = "Search apps or bundle IDs";
+"time.justNow" = "Just now";
+"history.add.full" = "Unpin an item or raise the history limit before adding another item.";
+"history.add" = "Add";
+"history.add.title" = "Add to History";
+"history.add.placeholder" = "Type or paste text here";
+"history.add.drop" = "Drop an image here or click to choose";
+"history.add.formats" = "PNG, JPEG, HEIC, HEIF, GIF, WebP, TIFF, BMP\nUp to 64 MB";
+"history.add.choose" = "Choose Image…";
+"history.add.replace" = "Replace Image…";
+"history.add.paste" = "Paste Image";
+"history.add.save" = "Add to History";
+"history.add.empty" = "Enter some text first.";
+"history.add.invalidImage" = "Couldn’t read this image. Choose another image or paste one from the clipboard.";
+"history.add.tooLarge" = "Choose an image no larger than 64 MB.";
+"history.add.discarded" = "Your clipboard rules discarded this item or removed all its content.";
+"history.add.saveFailed" = "Couldn’t save the item. Check available storage and try again.";
+"app.title" = "ClipShelf";
+"filter.source" = "Source";
+"search.placeholder" = "Search clipboard history";
 "search.noResults" = "No matching results";
 "search.clearSearch" = "Clear Search";
 "search.results.more" = "%d+ found";
@@ -23,7 +42,6 @@
 "settings.launchAtLogin" = "Launch at Login";
 "settings.launchAtLoginFailed" = "Failed to update launch-at-login permission";
 "settings.launchAtLoginNeedsApproval" = "Approve ClipShelf in System Settings → Login Items to finish enabling launch at login";
-"settings.hotkeys.section" = "Hotkeys";
 "settings.history.section" = "History";
 "settings.maxHistory" = "History Limit";
 "settings.hotWindow" = "Memory Hot Window";
@@ -42,15 +60,14 @@
 "settings.tab.data" = "Data";
 "settings.tab.about" = "About";
 
-"hotkey.main" = "Main Shortcut";
+"hotkey.main" = "Open Main Panel";
 "hotkey.recording" = "Recording...";
 
 "preview.title" = "Preview";
 "preview.openExternally" = "Open with Default App";
 
 "action.copy" = "Copy";
-"action.paste" = "Paste";
-"action.pastePlain" = "Paste as Plain Text";
+"action.copyPlain" = "Copy as Plain Text";
 "action.openURL" = "Open Link";
 "action.openFinder" = "Show in Finder";
 "action.preview" = "Preview";
@@ -77,7 +94,7 @@
 
 "multiselect.title" = "Multi-select";
 "multiselect.count" = "%d selected";
-"multiselect.merge" = "Merge & Paste";
+"multiselect.merge" = "Merge & Copy";
 
 "settings.export" = "Export Backup";
 "settings.import" = "Import Backup";
@@ -112,43 +129,27 @@
 "rule.Detect Sensitive Content" = "Detect Sensitive Content";
 "rule.Trim Trailing Whitespace" = "Trim Trailing Whitespace";
 
-"settings.smartPaste" = "App-aware Paste";
-"settings.smartPaste.description" = "Auto-format when pasting to specific apps";
+"settings.smartPaste" = "App-aware Copy";
+"settings.smartPaste.description" = "Format copies for the app you were using before opening the panel";
 
 "action.edit" = "Edit";
 "edit.title" = "Edit";
-"edit.saveAndPaste" = "Save & Paste";
+"edit.saveAndCopy" = "Save & Copy";
 
-"multiselect.queue" = "Queue Paste";
-"hotkey.queue" = "Queue Paste Shortcut";
 
 "rules.action.customScript" = "Custom Script";
 "rules.script.formatJSON" = "Format JSON";
 "rules.script.extractEmails" = "Extract Emails";
 
-"snippets.title" = "Snippets";
-"snippets.add" = "Add Snippet";
-"snippets.edit" = "Edit Snippet";
-"snippets.save" = "Save";
-"snippets.empty" = "No snippets yet";
-"snippets.field.title" = "Title";
-"snippets.field.shortcut" = "Shortcut (e.g. /email)";
-"snippets.field.category" = "Category";
-"settings.snippetExpansion" = "Snippet Text Expansion";
-"settings.snippetExpansion.description" = "Auto-expand snippet shortcuts as you type (e.g. /email → content)";
 
 "onboarding.step1.title" = "Clipboard History";
 "onboarding.step1.desc" = "Everything you copy is automatically saved. Text, images, rich text — all searchable.";
 "onboarding.step2.title" = "Instant Search";
 "onboarding.step2.desc" = "Type to fuzzy-search your history. Use app: or type: prefixes for advanced filtering.";
 "onboarding.step3.title" = "Keyboard First";
-"onboarding.step3.desc" = "Arrows to navigate, Tab to cycle filters, Space to preview, Enter to paste.";
-"onboarding.step4.title" = "Grant Accessibility";
-"onboarding.step4.desc" = "ClipShelf needs Accessibility permission to paste into other apps. If you skipped the system prompt, enable it in System Settings → Privacy & Security → Accessibility.";
+"onboarding.step3.desc" = "Use arrows to navigate, Tab to filter and Space to preview. Press Return to copy, then ⌘V to paste.";
 "onboarding.next" = "Next";
 "onboarding.done" = "Get Started";
-"permission.banner.message" = "Accessibility permission is off — auto-paste won't work.";
-"permission.banner.openSettings" = "Open Settings";
 
 "list.loadMore" = "%d more";
 "list.loadMorePage" = "Load more";
@@ -168,8 +169,6 @@
 
 "rules.error.title" = "Operation Failed";
 
-"snippet.accessibilityRequired" = "Requires Accessibility permission";
-"snippet.openPrivacy" = "Open Settings";
 
 "settings.exportFormat" = "Export Format";
 "settings.exportFormat.compact" = "Compact Backup (.csb, LZMA)";
@@ -190,26 +189,9 @@
 "about.contributing" = "Contributing";
 "about.reportBug" = "Report a Bug";
 
-"queue.title" = "Paste Queue";
-"queue.clear" = "Clear Queue";
-"queue.remaining" = "%d pending";
-"queue.testRules" = "Test Rules";
-"queue.stackMode" = "Stack";
-"queue.stackMode.help" = "Stack Mode: auto-enqueue every copy for sequential paste";
-"queue.stackModeClearConfirm" = "Stack Mode has pending items. Clear and exit?";
-"queue.clearAndExit" = "Clear & Exit";
 "preview.imageFailed" = "Image could not be loaded";
 
-"quickpaste.title" = "Quick Paste";
-"quickpaste.hint" = "1–9 paste · ↑↓ navigate · ↵ select · Esc close";
-"hotkey.quickPaste" = "Quick Paste Shortcut";
-
-"paste.failed.noTarget" = "No target app is available. Switch to the destination app and try again.";
-"paste.failed.changed" = "The clipboard changed while switching apps. Paste cancelled.";
-"paste.failed.secureInput" = "A password field is active, so auto-paste is blocked. Content is copied — press ⌘V manually.";
-"paste.failed.activation" = "The target app did not come to the front in time. Content is copied — press ⌘V manually.";
-"paste.failed.keystroke" = "Cannot simulate keystrokes. Check Accessibility permission, then press ⌘V manually.";
-"paste.failed.copy" = "Could not write this item to the clipboard. Try again.";
+"copy.failed" = "Could not write this item to the clipboard. Try again.";
 "biometric.failed" = "Authentication failed or was cancelled. The item stays locked.";
 "hotkey.conflict" = "Shortcut %@ is taken by another app. Change it in Settings.";
 "storage.sensitiveNotSaved" = "A sensitive item could not be encrypted and was NOT saved. Unlock your Mac and try again.";
@@ -239,7 +221,6 @@
 "a11y.pinned" = "pinned";
 "a11y.sensitive" = "sensitive";
 
-"snippets.variables" = "Variables: {{date}} · {{time}} · {{datetime}} · {{clipboard}} · {{random:8}} · {{cursor}}";
 
 "settings.importMaccy.panelTitle" = "Select Maccy Database";
 "settings.importMaccy.panelMessage" = "Typical location: ~/Library/Containers/org.p0deje.Maccy/";

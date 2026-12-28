@@ -3,8 +3,48 @@ import Foundation
 enum ClipboardEmbeddingPolicy {
     static let startupWarmLimit = 500
 
+    static let scalarLimit = 256
+
+    static func embedding(for text: String, encode: (String) -> [Float32]?) -> [Float32]? {
+        guard !text.isEmpty, !Task.isCancelled else { return nil }
+        if text.utf8.count <= scalarLimit { return encode(text) }
+
+        let scalars = text.unicodeScalars
+        var start = scalars.startIndex
+        var sum: [Double] = []
+        var weight = 0
+        while start < scalars.endIndex {
+            guard !Task.isCancelled else { return nil }
+            var end = start
+            var length = 0
+            var boundary: (String.Index, Int)?
+            while end < scalars.endIndex, length < scalarLimit {
+                let scalar = scalars[end]
+                scalars.formIndex(after: &end)
+                length += 1
+                if length >= scalarLimit * 3 / 4, scalar.properties.isWhitespace {
+                    boundary = (end, length)
+                }
+            }
+            if end == scalars.endIndex {
+                if start == scalars.startIndex { return encode(text) }
+            } else if let boundary {
+                (end, length) = boundary
+            }
+            let vector = autoreleasepool { encode(String(scalars[start..<end])) }
+            start = end
+            guard let vector, !vector.isEmpty else { continue }
+            if sum.isEmpty { sum = Array(repeating: 0, count: vector.count) }
+            guard vector.count == sum.count else { continue }
+            for index in sum.indices { sum[index] += Double(vector[index]) * Double(length) }
+            weight += length
+        }
+        guard weight > 0 else { return nil }
+        return sum.map { Float32($0 / Double(weight)) }
+    }
+
     static func isEligible(_ item: ClipboardItem) -> Bool {
-        item.type != .image && !item.content.isEmpty && !item.isSensitive
+        item.type != .image && !item.text.isEmpty && !item.isSensitive
     }
 
     static func startupWarmItems(from items: [ClipboardItem], limit: Int = startupWarmLimit) -> [ClipboardItem] {

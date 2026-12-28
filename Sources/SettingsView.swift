@@ -3,22 +3,27 @@ import AppKit
 
 struct SettingsView: View {
     @ObservedObject var clipboardManager: ClipboardManager
-    @ObservedObject var snippetManager: SnippetManager
-    @ObservedObject var lang = LanguageManager.shared
-    @ObservedObject var hotKeyManager = HotKeyManager.shared
+    let section: Int
+
+    var body: some View {
+        switch section {
+        case 0:
+            SettingsGeneralSectionPanel(clipboardManager: clipboardManager)
+        case 1:
+            SettingsRulesSectionPanel(clipboardManager: clipboardManager)
+        case 2:
+            SettingsDataSectionPanel(clipboardManager: clipboardManager)
+        default:
+            SettingsAboutSectionPanel(clipboardManager: clipboardManager)
+        }
+    }
+}
+
+struct SettingsGeneralSectionPanel: View {
+    @ObservedObject var clipboardManager: ClipboardManager
+    @ObservedObject private var lang = LanguageManager.shared
+    @ObservedObject private var hotKeyManager = HotKeyManager.shared
     @StateObject private var settingsVM = SettingsViewModel()
-    @State private var selectedTab = 0
-    @State private var forward = true
-    @State private var lastTab = 0
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var showClearConfirm = false
-    @State private var showExportSuccess = false
-    @State private var showImportSuccess = false
-    @State private var importExportError: String?
-    @AppStorage("settings.exportFormat") private var exportFormat = 3
-    @State private var accessibilityTrusted = AXIsProcessTrusted()
-    var initialTab: Int = 0
-    var showsOwnHeader: Bool = true
 
     private let historyLimits = [500, 1000, 10_000, 50_000, 100_000, 0]
     private let hotWindowLimits = [500, 1_000, 2_000, 5_000, 10_000]
@@ -30,316 +35,190 @@ struct SettingsView: View {
         ("settings.cleanup.30days", 30)
     ]
 
+    var body: some View {
+        SettingsSectionStack {
+            SettingsCard(title: nil) {
+                SettingsRow(label: lang.l("settings.launchAtLogin"), icon: "power") {
+                    Toggle("", isOn: $settingsVM.launchAtLogin)
+                        .labelsHidden()
+                        .onChange(of: settingsVM.launchAtLogin) { _ in
+                            settingsVM.handleLaunchAtLoginToggleChange()
+                        }
+                }
+                if let errorKey = settingsVM.launchAtLoginErrorKey {
+                    Text(lang.l(errorKey))
+                        .font(.system(size: DesignSystem.FontSize.caption))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 14)
+                }
+                SettingsRow(label: lang.l("settings.language"), icon: "globe") {
+                    Picker("", selection: Binding(
+                        get: { lang.language },
+                        set: { lang.selectLanguage($0) }
+                    )) {
+                        ForEach(AppLanguageOption.all) { option in
+                            Text(option.title).tag(option.code)
+                        }
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+                }
+                HotKeyRecorderView(hotKey: $hotKeyManager.mainHotKey)
+            }
+            .onAppear {
+                settingsVM.loadLaunchAtLoginPreferenceIfNeeded()
+            }
+            SettingsCard(title: lang.l("settings.history.section"), icon: "clock.arrow.circlepath") {
+                SettingsRow(label: lang.l("settings.maxHistory"), controlWidth: pickerWidth) {
+                    Picker("", selection: $clipboardManager.maxHistoryCount) {
+                        ForEach(historyLimits, id: \.self) { limit in
+                            Text(limit == 0 ? lang.l("settings.maxHistory.unlimited") : "\(limit)").tag(limit)
+                        }
+                    }
+                    .labelsHidden()
+                }
+                SettingsRow(label: lang.l("settings.hotWindow"),
+                            caption: lang.l("settings.hotWindow.description"),
+                            controlWidth: pickerWidth) {
+                    Picker("", selection: $clipboardManager.hotWindowCount) {
+                        ForEach(hotWindowLimits, id: \.self) { limit in
+                            Text("\(limit)").tag(limit)
+                        }
+                    }
+                    .labelsHidden()
+                }
+                SettingsRow(label: lang.l("settings.autoCleanup"), controlWidth: pickerWidth) {
+                    Picker("", selection: $clipboardManager.autoCleanupInterval) {
+                        ForEach(cleanupOptions, id: \.value) { option in
+                            Text(lang.l(option.key)).tag(option.value)
+                        }
+                    }
+                    .labelsHidden()
+                }
+                SettingsRow(label: lang.l("settings.smartPaste"),
+                            caption: lang.l("settings.smartPaste.description")) {
+                    Toggle("", isOn: $clipboardManager.smartPasteEnabled)
+                        .labelsHidden()
+                }
+            }
+        }
+    }
+
+    private var pickerWidth: CGFloat { 110 }
+}
+
+struct SettingsRulesSectionPanel: View {
+    @ObservedObject var clipboardManager: ClipboardManager
 
     var body: some View {
-        VStack(spacing: 0) {
-            if showsOwnHeader {
-                Picker("", selection: $selectedTab) {
-                    Text(lang.l("settings.tab.general")).tag(0)
-                    Text(lang.l("settings.tab.rules")).tag(1)
-                    Text(lang.l("settings.tab.data")).tag(2)
-                    Text(lang.l("settings.tab.about")).tag(3)
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .padding(.horizontal, 16)
-                .padding(.top, 40)
-                .padding(.bottom, 8)
-            }
-
-            Group {
-                switch selectedTab {
-                case 0:
-                    generalTab
-                case 1:
-                    rulesTab
-                case 2:
-                    dataTab
-                default:
-                    aboutTab
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .id(selectedTab)
-            .transition(contentTransition)
-            .animation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.78), value: selectedTab)
-            .onChange(of: selectedTab) { newValue in
-                forward = newValue >= lastTab
-                lastTab = newValue
-            }
-        }
-        .scrollContentBackground(.hidden)
-        .accessibilityIdentifier("settingsView")
-        .onAppear {
-            accessibilityTrusted = AXIsProcessTrusted()
-            settingsVM.loadLaunchAtLoginPreferenceIfNeeded()
-            let requestedTab = UserDefaults.standard.integer(forKey: "_settingsRequestedTab")
-            if requestedTab > 0 {
-                selectedTab = requestedTab
-                UserDefaults.standard.removeObject(forKey: "_settingsRequestedTab")
-            } else if !showsOwnHeader {
-                selectedTab = initialTab
-            }
-        }
-    }
-    private var contentTransition: AnyTransition {
-        guard !reduceMotion else { return .opacity }
-        return .asymmetric(
-            insertion: .move(edge: forward ? .trailing : .leading).combined(with: .opacity),
-            removal: .move(edge: forward ? .leading : .trailing).combined(with: .opacity)
-        )
-    }
-
-    private var generalTab: some View {
-        Form {
-            Section {
-                Picker(lang.l("settings.language"), selection: Binding(
-                    get: { lang.language },
-                    set: { lang.selectLanguage($0) }
-                )) {
-                    ForEach(AppLanguageOption.all) { option in
-                        Text("\(option.flag)  \(option.title)").tag(option.code)
-                    }
-                }
-            }
-            Section {
-                Toggle(lang.l("settings.launchAtLogin"), isOn: $settingsVM.launchAtLogin)
-                    .onChange(of: settingsVM.launchAtLogin) { _ in
-                        settingsVM.handleLaunchAtLoginToggleChange()
-                    }
-                if let errorKey = settingsVM.launchAtLoginErrorKey {
-                    Text(lang.l(errorKey)).foregroundColor(.red).font(.caption)
-                }
-            }
-            Section {
-                HotKeyRecorderView(hotKey: $hotKeyManager.mainHotKey)
-                HotKeyRecorderView(hotKey: $hotKeyManager.queueHotKey, label: "hotkey.queue")
-                HotKeyRecorderView(hotKey: $hotKeyManager.quickPasteHotKey, label: "hotkey.quickPaste")
-            }
-            Section {
-                Picker(lang.l("settings.maxHistory"), selection: $clipboardManager.maxHistoryCount) {
-                    ForEach(historyLimits, id: \.self) { limit in
-                        Text(limit == 0 ? lang.l("settings.maxHistory.unlimited") : "\(limit)").tag(limit)
-                    }
-                }
-                Picker(lang.l("settings.hotWindow"), selection: $clipboardManager.hotWindowCount) {
-                    ForEach(hotWindowLimits, id: \.self) { limit in
-                        Text("\(limit)").tag(limit)
-                    }
-                }
-                Text(lang.l("settings.hotWindow.description"))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Picker(lang.l("settings.autoCleanup"), selection: $clipboardManager.autoCleanupInterval) {
-                    ForEach(cleanupOptions, id: \.value) { option in
-                        Text(lang.l(option.key)).tag(option.value)
-                    }
-                }
-            }
-            Section {
-                Toggle(lang.l("settings.smartPaste"), isOn: $clipboardManager.smartPasteEnabled)
-                Text(lang.l("settings.smartPaste.description"))
-                    .font(.caption)
-                    .foregroundColor(.secondary)
-            }
-            Section {
-                HStack {
-                    Text(lang.l("snippets.title"))
-                    Spacer()
-                    Text("\(snippetManager.snippets.count)")
-                        .foregroundColor(.secondary)
-                }
-                Toggle(lang.l("settings.snippetExpansion"), isOn: Binding(
-                    get: { UserDefaults.standard.bool(forKey: "snippetExpansionEnabled") },
-                    set: { UserDefaults.standard.set($0, forKey: "snippetExpansionEnabled") }
-                ))
-                Text(lang.l("settings.snippetExpansion.description"))
-                    .font(.caption)
-                    .foregroundColor(.secondary)
-                if UserDefaults.standard.bool(forKey: "snippetExpansionEnabled") && !accessibilityTrusted {
-                    HStack {
-                        Text(lang.l("snippet.accessibilityRequired"))
-                            .font(.caption)
-                            .foregroundColor(.secondary)
-                        Spacer()
-                        Button(lang.l("snippet.openPrivacy")) {
-                            NSWorkspace.shared.open(
-                                URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!
-                            )
-                        }
-                        .font(.caption)
-                    }
-                }
-            }
-        }
-        .formStyle(.grouped)
-        .id("settings-general-tab")
-    }
-    private var rulesTab: some View {
-        Form {
+        SettingsSectionStack {
             RulesSettingsView(clipboardManager: clipboardManager)
         }
-        .formStyle(.grouped)
     }
+}
 
-    private var dataTab: some View {
-        Form {
-            Section {
-                Picker(lang.l("settings.exportFormat"), selection: $exportFormat) {
-                    Text(lang.l("settings.exportFormat.compact")).tag(3)
-                    Text(lang.l("settings.exportFormat.zip")).tag(0)
-                    Text(lang.l("settings.exportFormat.csv")).tag(1)
-                    Text(lang.l("settings.exportFormat.md")).tag(2)
+struct SettingsDataSectionPanel: View {
+    @ObservedObject var clipboardManager: ClipboardManager
+    @ObservedObject private var lang = LanguageManager.shared
+    @State private var showExportSuccess = false
+    @State private var showImportSuccess = false
+    @State private var importExportError: String?
+    @AppStorage("settings.exportFormat") private var exportFormat = 3
+
+    var body: some View {
+        SettingsSectionStack {
+            SettingsCard(title: lang.l("settings.export"), icon: "square.and.arrow.up") {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(lang.l("settings.exportFormat"))
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                    Picker("", selection: $exportFormat) {
+                        Text(lang.l("settings.exportFormat.compact")).tag(3)
+                        Text(lang.l("settings.exportFormat.zip")).tag(0)
+                        Text(lang.l("settings.exportFormat.csv")).tag(1)
+                        Text(lang.l("settings.exportFormat.md")).tag(2)
+                    }
+                    .labelsHidden()
                 }
-                .labelsHidden()
-                Button(lang.l("settings.export")) { exportData() }
+                .padding(14)
+                Divider().padding(.horizontal, 14)
+                transferButton(lang.l("settings.export")) { exportData() }
+                    .disabled(clipboardManager.isTransferringHistory)
+                if clipboardManager.isExporting { ProgressView().controlSize(.small) }
                 if showExportSuccess {
-                    Text(lang.l("settings.exportSuccess")).foregroundColor(.green).font(.caption)
+                    captionText(lang.l("settings.exportSuccess"))
                 }
                 if let error = importExportError {
-                    Text(error).foregroundColor(.red).font(.caption)
+                    captionText(error)
                 }
             }
-            Section {
-                Button(lang.l("settings.import")) { importData() }
-                Button(lang.l("settings.importMaccy")) { importFromMaccy() }
-                Button(lang.l("settings.importAlfred")) { importFromAlfred() }
+            SettingsCard(title: lang.l("settings.import"), icon: "square.and.arrow.down") {
+                transferButton(lang.l("settings.import")) { importData() }
+                    .disabled(clipboardManager.isTransferringHistory)
+                transferButton(lang.l("settings.importMaccy")) { importFromMaccy() }
+                    .disabled(clipboardManager.isTransferringHistory)
+                transferButton(lang.l("settings.importAlfred")) { importFromAlfred() }
+                    .disabled(clipboardManager.isTransferringHistory)
+                if clipboardManager.isImporting { ProgressView().controlSize(.small) }
                 if showImportSuccess {
-                    Text(lang.l("settings.importSuccess")).foregroundColor(.green).font(.caption)
+                    captionText(lang.l("settings.importSuccess"))
                 }
             }
         }
-        .formStyle(.grouped)
-        .id("settings-data-tab")
     }
 
-    private var aboutTab: some View {
-        Form {
-            Section {
-                HStack {
-                    Text(lang.l("settings.version"))
-                    Spacer()
-                    Text(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0")
-                        .foregroundColor(.secondary)
-                }
-                HStack {
-                    Text(lang.l("about.platform"))
-                    Spacer()
-                    Text(lang.l("about.platformValue"))
-                        .foregroundColor(.secondary)
-                }
-                HStack {
-                    Text(lang.l("about.itemsStored"))
-                    Spacer()
-                    Text("\(clipboardManager.totalStoredCount)")
-                        .foregroundColor(.secondary)
-                        .monospacedDigit()
-                }
+    private func transferButton(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack {
+                Text(title)
+                    .font(.system(size: 13, weight: .medium))
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11, weight: .semibold))
             }
-            Section(header: Text(lang.l("update.section"))) {
-                UpdateSectionView()
-            }
-            Section(header: Text(lang.l("about.links"))) {
-                Button(lang.l("about.starGitHub")) {
-                    NSWorkspace.shared.open(URL(string: "https://github.com/shiaho777/clipshelf")!)
-                }
-                .buttonStyle(.plain)
-                .foregroundColor(.accentColor)
-
-                Button(lang.l("about.changelog")) {
-                    NSWorkspace.shared.open(URL(string: "https://github.com/shiaho777/clipshelf/blob/main/CHANGELOG.md")!)
-                }
-                .buttonStyle(.plain)
-                .foregroundColor(.accentColor)
-
-                Button(lang.l("about.contributing")) {
-                    NSWorkspace.shared.open(URL(string: "https://github.com/shiaho777/clipshelf/blob/main/CONTRIBUTING.md")!)
-                }
-                .buttonStyle(.plain)
-                .foregroundColor(.accentColor)
-
-                Button(lang.l("about.reportBug")) {
-                    NSWorkspace.shared.open(URL(string: "https://github.com/shiaho777/clipshelf/issues/new?template=bug_report.md")!)
-                }
-                .buttonStyle(.plain)
-                .foregroundColor(.accentColor)
-            }
-            Section {
-                Button(lang.l("settings.clearAll")) {
-                    showClearConfirm = true
-                }
-                .foregroundColor(.red)
-                .alert(lang.l("settings.clearAllConfirm"), isPresented: $showClearConfirm) {
-                    Button(lang.l("button.cancel"), role: .cancel) {}
-                    Button(lang.l("button.clear"), role: .destructive) {
-                        clipboardManager.clearAll()
-                    }
-                }
-            }
+            .foregroundStyle(Color.accentColor)
+            .padding(.horizontal, 14)
+            .frame(minHeight: 38)
         }
-        .formStyle(.grouped)
-        .id("settings-about-tab")
+        .buttonStyle(ShelfButtonStyle())
     }
 
-    var embeddedSections: [some View] {
-        [AnyView(generalTab), AnyView(rulesTab), AnyView(dataTab), AnyView(aboutTab)]
-    }
-
-    private static let storageDirectory: URL = {
-        return AppStoragePaths.defaultStorageDirectory()
-    }()
-
-    private func makeDataPortService() -> DataPortService {
-        DataPortService(
-            storageDirectory: Self.storageDirectory,
-            historyStore: SQLiteHistoryStore(storageDirectory: Self.storageDirectory),
-            imageStore: FileClipboardImageStore(storageDirectory: Self.storageDirectory)
-        )
+    private func captionText(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: DesignSystem.FontSize.caption))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 4)
     }
 
     private func exportData() {
-        let service = makeDataPortService()
-        switch exportFormat {
-        case 1:
-            let panel = NSSavePanel()
-            panel.allowedContentTypes = [.commaSeparatedText]
-            panel.nameFieldStringValue = "ClipboardHistory.csv"
-            guard panel.runModal() == .OK, let url = panel.url else { return }
+        let format = HistoryExportFormat(rawValue: exportFormat) ?? .compact
+        guard let url = format.chooseDestination() else { return }
+        showExportSuccess = false
+        importExportError = nil
+        Task { @MainActor in
             do {
-                try service.exportCSV(to: url, items: clipboardManager.exportableItems())
-                showExportSuccess = true; importExportError = nil
-                DispatchQueue.main.asyncAfter(deadline: .now() + 3) { showExportSuccess = false }
-            } catch { importExportError = error.localizedDescription }
-        case 2:
-            let panel = NSSavePanel()
-            panel.allowedContentTypes = [.init(filenameExtension: "md") ?? .plainText]
-            panel.nameFieldStringValue = "ClipboardHistory.md"
-            guard panel.runModal() == .OK, let url = panel.url else { return }
+                try await clipboardManager.exportHistory(format, to: url)
+                showExportSuccess = true
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
+                showExportSuccess = false
+            } catch {
+                importExportError = error.localizedDescription
+            }
+        }
+    }
+
+    private func startImport(_ source: HistoryImportSource, from url: URL) {
+        showImportSuccess = false
+        importExportError = nil
+        Task { @MainActor in
             do {
-                try service.exportMarkdown(to: url, items: clipboardManager.exportableItems())
-                showExportSuccess = true; importExportError = nil
-                DispatchQueue.main.asyncAfter(deadline: .now() + 3) { showExportSuccess = false }
-            } catch { importExportError = error.localizedDescription }
-        case 0:
-            let panel = NSSavePanel()
-            panel.allowedContentTypes = [.init(filenameExtension: "clipbackup") ?? .data]
-            panel.nameFieldStringValue = "ClipboardBackup.clipbackup"
-            guard panel.runModal() == .OK, let url = panel.url else { return }
-            do {
-                try service.exportBackup(to: url, items: clipboardManager.exportableItems())
-                showExportSuccess = true; importExportError = nil
-                DispatchQueue.main.asyncAfter(deadline: .now() + 3) { showExportSuccess = false }
-            } catch { importExportError = error.localizedDescription }
-        default:
-            let panel = NSSavePanel()
-            panel.allowedContentTypes = [.init(filenameExtension: "csb") ?? .data]
-            panel.nameFieldStringValue = "ClipboardBackup.csb"
-            guard panel.runModal() == .OK, let url = panel.url else { return }
-            do {
-                try service.exportCompactBackup(to: url, items: clipboardManager.exportableItems())
-                showExportSuccess = true; importExportError = nil
-                DispatchQueue.main.asyncAfter(deadline: .now() + 3) { showExportSuccess = false }
-            } catch { importExportError = error.localizedDescription }
+                try await clipboardManager.importHistory(source, from: url)
+                showImportSuccess = true
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
+                showImportSuccess = false
+            } catch {
+                importExportError = error.localizedDescription
+            }
         }
     }
 
@@ -350,12 +229,7 @@ struct SettingsView: View {
         panel.allowedContentTypes = [.init(filenameExtension: "sqlite") ?? .data]
         panel.canChooseFiles = true; panel.canChooseDirectories = false
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        do {
-            let merged = try makeDataPortService().importMaccy(from: url, existingItems: clipboardManager.items, mode: .merge)
-            clipboardManager.replaceHistoryForImport(with: merged)
-            showImportSuccess = true; importExportError = nil
-            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { showImportSuccess = false }
-        } catch { importExportError = error.localizedDescription }
+        startImport(.maccy, from: url)
     }
 
     private func importFromAlfred() {
@@ -365,26 +239,99 @@ struct SettingsView: View {
         panel.allowedContentTypes = [.init(filenameExtension: "alfdb") ?? .data]
         panel.canChooseFiles = true; panel.canChooseDirectories = false
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        do {
-            let merged = try makeDataPortService().importAlfred(from: url, existingItems: clipboardManager.items, mode: .merge)
-            clipboardManager.replaceHistoryForImport(with: merged)
-            showImportSuccess = true; importExportError = nil
-            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { showImportSuccess = false }
-        } catch { importExportError = error.localizedDescription }
+        startImport(.alfred, from: url)
     }
 
     private func importData() {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.init(filenameExtension: "csb") ?? .data, .init(filenameExtension: "clipbackup") ?? .data]
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        do {
-            let merged = try makeDataPortService().importBackup(from: url, existingItems: clipboardManager.items, mode: .merge)
-            clipboardManager.replaceHistoryForImport(with: merged)
-            showImportSuccess = true
-            importExportError = nil
-            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { showImportSuccess = false }
-        } catch {
-            importExportError = error.localizedDescription
+        startImport(.backup, from: url)
+    }
+}
+
+struct SettingsAboutSectionPanel: View {
+    @ObservedObject var clipboardManager: ClipboardManager
+    @ObservedObject private var lang = LanguageManager.shared
+    @State private var showClearConfirm = false
+
+    var body: some View {
+        SettingsSectionStack {
+            SettingsCard(title: nil) {
+                HStack(spacing: 12) {
+                    Image(nsImage: NSApplication.shared.applicationIconImage)
+                        .resizable()
+                        .frame(width: 52, height: 52)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(lang.l("app.title"))
+                            .font(.system(size: 19, weight: .semibold, design: .rounded))
+                        Text(lang.l("settings.version") + " " + (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""))
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                }
+                .padding(12)
+                Divider().padding(.horizontal, 14)
+                LabeledContent(lang.l("about.platform"), value: lang.l("about.platformValue"))
+                    .font(.system(size: 12))
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                SettingsRow(label: lang.l("about.itemsStored")) {
+                    Text("\(clipboardManager.totalStoredCount)")
+                        .foregroundColor(.secondary)
+                        .monospacedDigit()
+                }
+            }
+            SettingsCard(title: lang.l("update.section"), icon: "arrow.down.circle") {
+                UpdateSectionView()
+            }
+            SettingsCard(title: lang.l("about.links"), icon: "link") {
+                aboutLink(key: "about.starGitHub", url: "https://github.com/shiaho777/clipshelf")
+                aboutLink(key: "about.changelog", url: "https://github.com/shiaho777/clipshelf/blob/main/CHANGELOG.md")
+                aboutLink(key: "about.contributing", url: "https://github.com/shiaho777/clipshelf/blob/main/CONTRIBUTING.md")
+                aboutLink(key: "about.reportBug", url: "https://github.com/shiaho777/clipshelf/issues/new?template=bug_report.md")
+            }
+            SettingsCard(title: nil) {
+                Button {
+                    showClearConfirm = true
+                } label: {
+                    Text(lang.l("settings.clearAll"))
+                        .font(.system(size: DesignSystem.FontSize.secondary, weight: .medium))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 7)
+                }
+                .buttonStyle(ShelfButtonStyle())
+                .foregroundColor(.red)
+                .background(
+                    RoundedRectangle(cornerRadius: DesignSystem.Radius.control, style: .continuous)
+                        .fill(Color.red.opacity(0.08))
+                )
+                .alert(lang.l("settings.clearAllConfirm"), isPresented: $showClearConfirm) {
+                    Button(lang.l("button.cancel"), role: .cancel) {}
+                    Button(lang.l("button.clear"), role: .destructive) {
+                        clipboardManager.clearAll()
+                    }
+                }
+            }
         }
+    }
+
+    private func aboutLink(key: String, url: String) -> some View {
+        Button {
+            NSWorkspace.shared.open(URL(string: url)!)
+        } label: {
+            HStack(spacing: DesignSystem.Spacing.sm) {
+                Text(lang.l(key))
+                    .font(.system(size: DesignSystem.FontSize.secondary))
+                Spacer()
+                Image(systemName: "arrow.up.right")
+                    .font(.system(size: 10))
+                    .foregroundStyle(.tertiary)
+            }
+            .foregroundColor(.accentColor)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+        }
+        .buttonStyle(ShelfButtonStyle())
     }
 }

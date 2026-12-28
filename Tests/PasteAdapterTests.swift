@@ -104,18 +104,6 @@ final class PasteAdapterTests: XCTestCase {
         XCTAssertNil(result)
     }
 
-    func testLooksLikeCodeDetectsSwift() {
-        XCTAssertTrue(PasteAdapterUtils.looksLikeCode("func hello() {\n    return 1\n}"))
-    }
-
-    func testLooksLikeCodeDetectsPython() {
-        XCTAssertTrue(PasteAdapterUtils.looksLikeCode("def hello():\n    return 1"))
-    }
-
-    func testLooksLikeCodeRejectsPlainText() {
-        XCTAssertFalse(PasteAdapterUtils.looksLikeCode("hello world"))
-    }
-
     func testNeedsShellEscapingDetectsDollarSign() {
         XCTAssertTrue(PasteAdapterUtils.needsShellEscaping("echo $HOME"))
     }

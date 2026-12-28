@@ -25,11 +25,26 @@ struct SourceAppIcon: View {
         return c
     }()
 
+    private static let missingIcons: NSCache<NSString, NSDate> = {
+        let cache = NSCache<NSString, NSDate>()
+        cache.countLimit = 64
+        return cache
+    }()
+
+    static func clearCache() {
+        missingIcons.removeAllObjects()
+        cache.removeAllObjects()
+    }
+
     static func cachedImage(for bundleID: String?) -> NSImage? {
         guard let bundleID, !bundleID.isEmpty else { return nil }
         let key = bundleID as NSString
         if let hit = cache.object(forKey: key) { return hit }
-        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else { return nil }
+        if let retry = missingIcons.object(forKey: key), retry.timeIntervalSinceNow > 0 { return nil }
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else {
+            missingIcons.setObject(NSDate(timeIntervalSinceNow: 3), forKey: key)
+            return nil
+        }
         let icon = NSWorkspace.shared.icon(forFile: url.path)
         icon.size = NSSize(width: 32, height: 32)
         cache.setObject(icon, forKey: key)
@@ -84,6 +99,10 @@ enum SecretMasker {
         return String(t.prefix(3)) + "••••••" + String(t.suffix(2))
     }
 
+    static func clearCache() {
+        maskCache.removeAllObjects()
+    }
+
     static func masked(_ text: String) -> String? {
         let key = text as NSString
         guard key.length <= 1024 else { return computeMask(text) }
@@ -122,6 +141,7 @@ enum SecretMasker {
 struct ClipboardItemRow: View {
 
     let item: ClipboardItem
+    @State private var colorFormat: ColorFormat?
     var image: NSImage? = nil
     var imageURL: URL? = nil
     var isFocused: Bool = false
@@ -133,7 +153,7 @@ struct ClipboardItemRow: View {
     var onTransform: ((String) -> Void)? = nil
     var isSelected: Bool = false
     var onSelect: (() -> Void)? = nil
-    var highlightIndices: Set<Int>? = nil
+    var highlighter: FuzzySearch.Highlighter? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var lang = LanguageManager.shared
     var isUnlocked: Bool = false
@@ -151,10 +171,17 @@ struct ClipboardItemRow: View {
         return c
     }()
 
+    static func clearCaches() {
+        codeVerdictCache.removeAllObjects()
+        SecretMasker.clearCache()
+        SourceAppIcon.clearCache()
+    }
+
     private static func isCodeContent(_ content: String) -> Bool {
+        guard content.utf8.count <= 4096 else { return ContentDetector.looksLikeCode(content) }
         let key = content as NSString
         if let hit = codeVerdictCache.object(forKey: key) { return hit.boolValue }
-        let verdict = PasteAdapterUtils.looksLikeCode(content)
+        let verdict = ContentDetector.looksLikeCode(content)
         if key.length <= 1024 { codeVerdictCache.setObject(NSNumber(value: verdict), forKey: key) }
         return verdict
     }
@@ -169,44 +196,62 @@ struct ClipboardItemRow: View {
     @ViewBuilder
     private var metaLine: some View {
         HStack(spacing: 5) {
-            SourceAppIcon(bundleID: item.sourceBundleID, size: 12)
+            if item.isPinned {
+                Image(systemName: "pin.fill")
+                    .font(.system(size: 10))
+                    .foregroundStyle(.orange)
+            }
+            SourceAppIcon(bundleID: item.sourceBundleID, size: 14)
             if let appName = item.sourceAppName, !appName.isEmpty {
                 Text(appName)
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.tail)
-                    .frame(maxWidth: 110, alignment: .leading)
             }
-            TimeAgoText(date: item.timestamp)
-            if item.useCount > 1 {
-                Text("· \(item.useCount)×")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.quaternary)
-                    .monospacedDigit()
+            if actionsVisible {
+                Spacer(minLength: 0)
+                Color.clear.frame(width: item.type == .image ? 80 : 155, height: 1)
+            } else {
+                Spacer(minLength: 0)
+                TimeAgoText(date: item.timestamp, language: lang.language)
+                if item.useCount > 1 {
+                    Text("· \(item.useCount)×")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                }
             }
         }
+        .frame(height: 16)
+        .lineLimit(1)
+    }
+
+    private var actionsVisible: Bool {
+        (isHovered || isFocused) && onSelect == nil && (!item.isSensitive || isUnlocked)
+    }
+
+    private var rowText: String {
+        item.type == .text ? item.content : item.text.textForDisplay(upTo: 2048)
     }
 
     var body: some View {
-        let detection = (item.type == .text || item.type == .richText) ? item.detection : .empty
-        
-        HStack(spacing: 8) {
-            if item.isPinned {
-                Image(systemName: "pin.fill")
-                    .font(.system(size: 9))
-                    .foregroundColor(.orange.opacity(0.9))
+        let locked = item.isSensitive && !isUnlocked
+        let isText = !locked && (item.type == .text || item.type == .richText)
+        let content = locked || item.type == .image ? "" : rowText
+        let detection = isText ? ContentDetector.analyze(content) : .empty
+        let rawPreview = ClipboardItem.preview(of: content)
+        let autoMasked = isText ? SecretMasker.masked(rawPreview) : nil
+        let visiblePreview = isSecretRevealed ? rawPreview : (autoMasked ?? rawPreview)
+        HStack(spacing: 10) {
+            if onSelect != nil {
+                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: 16))
+                    .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
             }
-            
-            if detection.color != nil {
-                ColorSwatchView(detection: detection)
-            }
-            
-            if item.isSensitive && !isUnlocked {
-                HStack(spacing: 8) {
-                    Image(systemName: "lock.fill")
-                        .font(.system(size: 12))
-                        .foregroundColor(.orange.opacity(0.7))
+            if locked {
+                HStack(spacing: 10) {
+                    HistoryGlyph(symbol: "lock.fill", tint: .orange)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(lang.l("item.sensitive.title"))
                             .font(.system(size: 12, weight: .medium))
@@ -222,14 +267,13 @@ struct ClipboardItemRow: View {
                         Image(nsImage: nsImage)
                             .resizable()
                             .aspectRatio(contentMode: .fill)
-                            .frame(width: 96, height: 60)
+                            .frame(width: 76, height: 52)
                             .clipShape(RoundedRectangle(cornerRadius: 7))
                             .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
-                            .shadow(color: .black.opacity(0.08), radius: 3, y: 1)
                     } else {
                         RoundedRectangle(cornerRadius: 7)
                             .fill(Color.primary.opacity(0.05))
-                            .frame(width: 96, height: 60)
+                            .frame(width: 76, height: 52)
                             .overlay {
                                 Image(systemName: "photo")
                                     .font(.system(size: 16))
@@ -260,16 +304,14 @@ struct ClipboardItemRow: View {
                     }
                 }
             } else if item.type == .fileURL {
-                let paths = item.filePaths
+                HistoryGlyph(symbol: item.isScreenshot ? "camera.viewfinder" : "folder.fill", tint: .orange)
+                let paths = filePaths.isEmpty ? item.filePaths : filePaths
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 5) {
-                        Image(systemName: item.isScreenshot ? "camera.viewfinder" : "folder.fill")
-                            .font(.system(size: 10))
-                            .foregroundStyle(item.isScreenshot ? .blue.opacity(0.75) : .orange.opacity(0.75))
                         Text(paths.first.map { URL(fileURLWithPath: $0).lastPathComponent } ?? item.content)
                             .lineLimit(1)
-                            .font(.system(size: 12))
-                            .foregroundStyle(.primary.opacity(0.95))
+                            .font(.system(size: 13))
+                            .foregroundStyle(.primary)
                         if paths.count > 1 {
                             TagBadge("+\(paths.count - 1)", color: .orange, fontSize: 9)
                         }
@@ -280,11 +322,15 @@ struct ClipboardItemRow: View {
                     metaLine
                 }
             } else {
-                let rawPreview = item.displayText
-                let autoMasked = SecretMasker.masked(rawPreview)
-                let shownPreview = isSecretRevealed ? rawPreview : (autoMasked ?? rawPreview)
+                if detection.color != nil {
+                    ColorSwatchView(detection: detection, currentFormat: $colorFormat)
+                        .frame(width: 34)
+                } else {
+                    textGlyph(detection: detection, content: content)
+                }
+                let colorPreview = colorFormat.flatMap { detection.colorString(format: $0) }
+                let shownPreview = colorPreview ?? visiblePreview
                 let isAutoMaskedRow = autoMasked != nil && !isSecretRevealed
-                let looksLikeCode = item.type == .text && Self.isCodeContent(item.content)
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 5) {
                         if isAutoMaskedRow {
@@ -292,42 +338,22 @@ struct ClipboardItemRow: View {
                                 .font(.system(size: 9))
                                 .foregroundStyle(.orange.opacity(0.7))
                         }
-                        highlightedDisplayText(shownPreview)
+                        highlightedDisplayText(shownPreview, original: rawPreview)
                             .lineLimit(2)
                             .font(.system(size: 13))
-                        if item.type == .richText {
-                            TagBadge("R", color: .blue)
-                        }
                         if isAutoMaskedRow {
                             TagBadge(lang.l("item.secret.masked"), color: .orange)
-                        }
-                        if looksLikeCode {
-                            Image(systemName: "chevron.left.slash.chevron.right")
-                                .font(.system(size: 9))
-                                .foregroundStyle(.purple.opacity(0.75))
-                        }
-                        if detection.isURL {
-                            Image(systemName: "link")
-                                .font(.system(size: 9))
-                                .foregroundStyle(.blue.opacity(0.6))
-                        }
-                        if detection.isFilePath {
-                            Image(systemName: "folder.fill")
-                                .font(.system(size: 9))
-                                .foregroundStyle(.orange.opacity(0.6))
                         }
                     }
                     metaLine
                 }
             }
-
-            Spacer(minLength: 4)
-
-            if isHovered || isFocused {
-                HStack(spacing: 4) {
-                    if (item.type == .text || item.type == .richText)
-                        && !(item.isSensitive && !isUnlocked)
-                        && SecretMasker.masked(item.displayText) != nil {
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay(alignment: .bottomTrailing) {
+            if actionsVisible {
+                HStack(spacing: 1) {
+                    if autoMasked != nil {
                         rowActionButton(
                             icon: isSecretRevealed ? "eye.slash" : "eye",
                             color: .orange.opacity(0.8)
@@ -340,35 +366,40 @@ struct ClipboardItemRow: View {
                         }
                         .help(lang.l("action.openURL"))
                     }
-                        if detection.isFilePath {
-                            rowActionButton(icon: "folder", color: .orange.opacity(0.7)) {
-                                if let path = detection.filePath {
-                                    NSWorkspace.shared.selectFile(path, inFileViewerRootedAtPath: "")
-                                }
+                    if detection.isFilePath {
+                        rowActionButton(icon: "folder", color: .orange.opacity(0.7)) {
+                            if let path = detection.filePath {
+                                NSWorkspace.shared.selectFile(path, inFileViewerRootedAtPath: "")
                             }
-                            .help(lang.l("action.openFinder"))
                         }
-                        if item.type == .fileURL {
-                            rowActionButton(icon: "folder", color: .orange.opacity(0.7)) {
-                                if let first = item.filePaths.first {
-                                    NSWorkspace.shared.selectFile(first, inFileViewerRootedAtPath: "")
-                                }
+                        .help(lang.l("action.openFinder"))
+                    }
+                    if item.type == .fileURL {
+                        rowActionButton(icon: "folder", color: .orange.opacity(0.7)) {
+                            if let first = filePaths.first ?? item.filePaths.first {
+                                NSWorkspace.shared.selectFile(first, inFileViewerRootedAtPath: "")
                             }
-                            .help(lang.l("action.openFinder"))
                         }
-                        if item.type != .image && item.type != .fileURL {
-                            rowActionButton(icon: "pencil", color: .accentColor.opacity(0.7)) { onEdit?() }
-                                .help(lang.l("action.edit"))
-                        }
-                    rowActionButton(icon: "eye", color: .secondary.opacity(0.7)) { onPreview?() }
+                        .help(lang.l("action.openFinder"))
+                    }
+                    if item.type != .image && item.type != .fileURL {
+                        rowActionButton(icon: "pencil", color: .accentColor) { onEdit?() }
+                            .help(lang.l("action.edit"))
+                    }
+                    rowActionButton(icon: "eye", color: .secondary) { onPreview?() }
                         .help(lang.l("action.preview"))
                     rowActionButton(icon: item.isPinned ? "pin.slash.fill" : "pin", color: .orange.opacity(0.7), action: onPin)
-                    rowActionButton(icon: "trash", color: .red.opacity(0.6), action: onDelete)
+                        .help(lang.l(item.isPinned ? "action.unpin" : "action.pin"))
+                    rowActionButton(icon: "trash", color: .red, action: onDelete)
+                        .help(lang.l("action.delete"))
                 }
+                .padding(.horizontal, 3)
+                .background(Color(NSColor.controlBackgroundColor), in: RoundedRectangle(cornerRadius: 7))
+                .offset(y: 4)
                 .transition(.opacity)
             }
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 10)
         .padding(.vertical, 9)
         .overlay(alignment: .leading) {
             if isFocused {
@@ -381,8 +412,8 @@ struct ClipboardItemRow: View {
         .background(
             RoundedRectangle(cornerRadius: DesignSystem.Radius.card, style: .continuous)
                 .fill(
-                    isFocused
-                        ? Color.accentColor.opacity(0.1)
+                    isFocused || isSelected
+                        ? Color.accentColor.opacity(0.14)
                         : (isHovered ? Color.primary.opacity(0.06) : Color.clear)
                 )
         )
@@ -391,14 +422,8 @@ struct ClipboardItemRow: View {
             withAnimation(reduceMotion ? nil : .easeOut(duration: 0.12)) {
                 isHovered = hovering
             }
-            RowHoverTracker.shared.set(hovering ? item.id : nil)
-        }
-        .overlay(alignment: .topTrailing) {
-            if isSelected {
-                Image(systemName: "checkmark.circle.fill")
-                    .font(.system(size: 14))
-                    .foregroundColor(.accentColor)
-                    .padding(6)
+            if hovering || RowHoverTracker.shared.itemID == item.id {
+                RowHoverTracker.shared.set(hovering ? item.id : nil)
             }
         }
         .overlay(alignment: .top) {
@@ -450,8 +475,10 @@ struct ClipboardItemRow: View {
             Button { onCopy(false) } label: {
                 Label(lang.l("action.copy"), systemImage: "doc.on.doc")
             }
-            Button { onCopy(true) } label: {
-                Label(lang.l("action.pastePlain"), systemImage: "textformat")
+            if item.type != .image {
+                Button { onCopy(true) } label: {
+                    Label(lang.l("action.copyPlain"), systemImage: "textformat")
+                }
             }
             if detection.isURL {
                 Button {
@@ -471,7 +498,7 @@ struct ClipboardItemRow: View {
             }
             if item.type == .fileURL {
                 Button {
-                    if let first = item.filePaths.first {
+                    if let first = filePaths.first ?? item.filePaths.first {
                         NSWorkspace.shared.selectFile(first, inFileViewerRootedAtPath: "")
                     }
                 } label: {
@@ -510,27 +537,49 @@ struct ClipboardItemRow: View {
             ClipboardDragSession.begin(id: item.id)
             return drag.makeProvider()
         } preview: {
-            dragPreview
+            dragPreview(locked: locked, preview: visiblePreview)
         }
         .onDrop(of: [.text, .plainText, .utf8PlainText, .image, .fileURL, .data], isTargeted: $isDropTargeted) { providers in
             drag.handleDrop(providers)
         }
+        .onDisappear {
+            loadedImage = nil
+            if RowHoverTracker.shared.itemID == item.id { RowHoverTracker.shared.set(nil) }
+        }
         .task(id: item.id) {
-            guard item.type == .image, loadedImage == nil, cachedRowThumbnail == nil, image == nil else { return }
-            let fileName = imageURL?.lastPathComponent ?? item.imageFileName
-            guard let fileName else { return }
-            let imageData = await Task.detached(priority: .utility) {
-                ImageCache.shared.thumbnailData(for: fileName, maxPixelSize: 160) {
-                    try? Data(contentsOf: AppStoragePaths.defaultStorageDirectory()
-                        .appendingPathComponent("images", isDirectory: true)
-                        .appendingPathComponent(fileName), options: [.mappedIfSafe])
-                }
-            }.value
             guard !Task.isCancelled else { return }
-            loadedImage = imageData.flatMap(NSImage.init(data:))
+            if item.hasDeferredRichText {
+                if !isFocused {
+                    do { try await Task.sleep(for: .milliseconds(40)) } catch { return }
+                }
+                let task = Task.detached(priority: .utility) { [item] in item.prefetchRichText() }
+                await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
+                return
+            }
+            guard item.type == .image, loadedImage == nil, image == nil else { return }
+            if let cachedRowThumbnail {
+                loadedImage = cachedRowThumbnail
+                return
+            }
+            guard let fileName = imageURL?.lastPathComponent ?? item.imageFileName else { return }
+            let task = Task.detached(priority: .utility) { () -> Data? in
+                guard !Task.isCancelled else { return nil }
+                return autoreleasepool {
+                    ImageCache.shared.thumbnailData(for: fileName, maxPixelSize: 160) {
+                        guard !Task.isCancelled else { return nil }
+                        return try? Data(contentsOf: AppStoragePaths.defaultStorageDirectory()
+                            .appendingPathComponent("images", isDirectory: true)
+                            .appendingPathComponent(fileName), options: [.mappedIfSafe])
+                    }
+                }
+            }
+            let imageData = await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
+            guard !Task.isCancelled else { return }
+            loadedImage = cachedRowThumbnail ?? imageData.flatMap(NSImage.init(data:))
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(accessibilityDescription)
+        .accessibilityLabel(locked ? lang.l("item.sensitive.title") : accessibilityDescription(preview: visiblePreview))
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityHint(item.isPinned ? lang.l("action.unpin") : lang.l("action.pin"))
         .accessibilityIdentifier("clipboardItem-\(item.id.uuidString)")
     }
@@ -543,9 +592,21 @@ struct ClipboardItemRow: View {
         )
     }
 
-    private var dragPreview: some View {
+    private func textGlyph(detection: ContentDetectionResult, content: String) -> HistoryGlyph {
+        if detection.isURL { return HistoryGlyph(symbol: "link", tint: .blue) }
+        if detection.isFilePath { return HistoryGlyph(symbol: "folder.fill", tint: .orange) }
+        if item.type == .richText { return HistoryGlyph(symbol: "doc.richtext", tint: .teal) }
+        if Self.isCodeContent(content) {
+            return HistoryGlyph(symbol: "chevron.left.forwardslash.chevron.right", tint: .purple)
+        }
+        return HistoryGlyph(symbol: "text.alignleft", tint: .indigo)
+    }
+
+    private func dragPreview(locked: Bool, preview: String) -> some View {
         HStack(spacing: 8) {
-            if item.type == .image, let nsImage = cachedRowThumbnail ?? loadedImage ?? image {
+            if locked {
+                Image(systemName: "lock.fill")
+            } else if item.type == .image, let nsImage = cachedRowThumbnail ?? loadedImage ?? image {
                 Image(nsImage: nsImage)
                     .resizable()
                     .aspectRatio(contentMode: .fit)
@@ -555,7 +616,7 @@ struct ClipboardItemRow: View {
                 Image(systemName: "doc.on.clipboard")
                     .foregroundStyle(.secondary)
             }
-            Text(item.type == .image ? (OCRTextQuality.usableText(from: item.ocrText) ?? lang.l("item.image")) : String(item.content.prefix(48)))
+            Text(locked ? lang.l("item.sensitive.title") : item.type == .image ? (OCRTextQuality.usableText(from: item.ocrText) ?? lang.l("item.image")) : String(preview.prefix(48)))
                 .font(.system(size: 11))
                 .lineLimit(1)
         }
@@ -564,7 +625,7 @@ struct ClipboardItemRow: View {
         .frame(width: 180)
     }
 
-    private var accessibilityDescription: String {
+    private func accessibilityDescription(preview: String) -> String {
         let typeDesc: String
         switch item.type {
         case .text: typeDesc = lang.l("a11y.type.text")
@@ -576,12 +637,12 @@ struct ClipboardItemRow: View {
         if item.isPinned { extras.append(lang.l("a11y.pinned")) }
         if item.isSensitive { extras.append(lang.l("a11y.sensitive")) }
         let suffix = extras.isEmpty ? "" : ", " + extras.joined(separator: ", ")
-        let content = item.type == .image ? (item.recognizedText ?? lang.l("item.image")) : item.displayText
+        let content = item.type == .image ? (item.recognizedText ?? lang.l("item.image")) : preview
         return "\(typeDesc)\(suffix): \(content)"
     }
 
-    private func highlightedDisplayText(_ text: String) -> Text {
-        guard let indices = highlightIndices, !indices.isEmpty else {
+    private func highlightedDisplayText(_ text: String, original: String) -> Text {
+        guard let indices = highlighter?.matchedIndices(in: original), !indices.isEmpty else {
             return Text(text)
                 .foregroundColor(.primary.opacity(0.95))
         }
@@ -605,39 +666,40 @@ struct ClipboardItemRow: View {
     private func rowActionButton(icon: String, color: Color, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: icon)
-                .font(.system(size: 10.5, weight: .medium))
+                .font(.system(size: 12, weight: .medium))
                 .foregroundColor(color)
-                .frame(width: 22, height: 22)
+                .frame(width: 24, height: 23)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(RowActionButtonStyle())
+        .buttonStyle(ShelfButtonStyle())
     }
 }
 
-private struct RowActionButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .background(
-                RoundedRectangle(cornerRadius: 5)
-                    .fill(Color.primary.opacity(configuration.isPressed ? 0.06 : 0))
-            )
-            .scaleEffect(configuration.isPressed ? 0.88 : 1)
-            .animation(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? nil : .spring(response: 0.2, dampingFraction: 0.7), value: configuration.isPressed)
+private struct HistoryGlyph: View {
+    let symbol: String
+    let tint: Color
+
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.system(size: 15, weight: .medium))
+            .foregroundStyle(tint)
+            .frame(width: 34, height: 34)
+            .background(tint.opacity(0.13), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 }
 
 struct ColorSwatchView: View {
     let detection: ContentDetectionResult
-    @State private var currentFormat: ColorFormat = .hex
+    @Binding var currentFormat: ColorFormat?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var lang = LanguageManager.shared
     
     var body: some View {
-        let formatString = detection.colorString(format: currentFormat) ?? ""
+        let formatString = detection.colorString(format: currentFormat ?? .hex) ?? ""
         
         Button(action: {
             let all = ColorFormat.allCases
-            guard let i = all.firstIndex(of: currentFormat) else { return }
+            guard let i = all.firstIndex(of: currentFormat ?? .hex) else { return }
             let nextFormat = all[(i + 1) % all.count]
             let nextString = detection.colorString(format: nextFormat) ?? formatString
             let pb = NSPasteboard.general
@@ -647,19 +709,15 @@ struct ColorSwatchView: View {
                 currentFormat = nextFormat
             }
         }) {
-            HStack(spacing: 4) {
-                RoundedRectangle(cornerRadius: 4)
-                    .fill(Color(nsColor: detection.color!))
-                    .frame(width: 14, height: 14)
-                    .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
-                    .shadow(color: Color(nsColor: detection.color!).opacity(0.25), radius: 2, y: 1)
-                Text(formatString)
-                    .font(.system(size: 9, weight: .medium, design: .monospaced))
-                    .foregroundColor(.secondary)
-            }
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color(nsColor: detection.color ?? .clear))
+                .frame(width: 34, height: 34)
+                .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.primary.opacity(0.1), lineWidth: 1))
         }
-        .buttonStyle(.plain)
-        .help(lang.l("action.colorCopy"))
+        .buttonStyle(ShelfButtonStyle())
+        .accessibilityLabel(lang.l("action.colorCopy"))
+        .accessibilityValue(formatString)
+        .help(lang.l("action.colorCopy") + " · " + formatString)
     }
 }
 
@@ -675,13 +733,16 @@ class TimeTickPublisher {
 
 struct TimeAgoText: View {
     let date: Date
-    @ObservedObject private var lang = LanguageManager.shared
+    let language: String
     @State private var now = Date()
 
     var body: some View {
-        Text(Self.formatter(for: lang.language).localizedString(for: date, relativeTo: now))
-            .font(.system(size: 10))
-            .foregroundStyle(.tertiary)
+        let label = abs(now.timeIntervalSince(date)) < 1
+            ? LanguageManager.shared.l("time.justNow")
+            : Self.formatter(for: language).localizedString(for: date, relativeTo: now)
+        Text(label)
+            .font(.system(size: 11))
+            .foregroundStyle(.secondary)
             .onReceive(TimeTickPublisher.shared.publisher) { newNow in
                 now = newNow
             }

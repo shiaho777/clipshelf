@@ -2,54 +2,46 @@ import Foundation
 
 enum FuzzySearch {
     static func matchedIndices(query: String, in text: String) -> Set<Int>? {
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
-        let queryLower = trimmed.lowercased()
-        let tokens = queryLower.split(separator: " ").map(String.init)
-        guard !tokens.isEmpty else { return nil }
-        let textLower = String(text.prefix(512)).lowercased()
-        let textScalars = Array(textLower.unicodeScalars)
+        Highlighter(query)?.matchedIndices(in: text)
+    }
 
-        let allTokensExact = tokens.allSatisfy { textLower.contains($0) }
-        if allTokensExact {
+    struct Highlighter {
+        private let tokens: [String]
+
+        init?(_ query: String) {
+            tokens = query.trimmingCharacters(in: .whitespacesAndNewlines)
+                .lowercased().split(separator: " ").map(String.init)
+            if tokens.isEmpty { return nil }
+        }
+
+        func matchedIndices(in text: String) -> Set<Int>? {
+            let lower = String(text.prefix(512)).lowercased()
             var indices = Set<Int>()
             for token in tokens {
-                if let range = textLower.range(of: token) {
-                    let startInt = textLower.distance(from: textLower.startIndex, to: range.lowerBound)
-                    let endInt = textLower.distance(from: textLower.startIndex, to: range.upperBound)
-                    for i in startInt..<endInt { indices.insert(i) }
+                guard let range = lower.range(of: token) else {
+                    return subsequenceIndices(in: lower)
                 }
+                let start = lower.distance(from: lower.startIndex, to: range.lowerBound)
+                let length = lower.distance(from: range.lowerBound, to: range.upperBound)
+                indices.formUnion(start..<(start + length))
             }
             return indices
         }
 
-        var allIndices = Set<Int>()
-        for token in tokens {
-            guard let tokenIndices = subsequenceIndices(query: token, textScalars: textScalars) else {
-                return nil
+        private func subsequenceIndices(in text: String) -> Set<Int>? {
+            var indices = Set<Int>()
+            for token in tokens {
+                var iterator = token.unicodeScalars.makeIterator()
+                var next = iterator.next()
+                for (index, scalar) in text.unicodeScalars.enumerated() where scalar == next {
+                    indices.insert(index)
+                    next = iterator.next()
+                    if next == nil { break }
+                }
+                if next != nil { return nil }
             }
-            allIndices.formUnion(tokenIndices)
+            return indices
         }
-        return allIndices
-    }
-
-    private static func subsequenceIndices(query: String, textScalars: [Unicode.Scalar]) -> Set<Int>? {
-        let queryChars = Array(query.unicodeScalars)
-        let textChars = textScalars
-        guard !queryChars.isEmpty else { return Set() }
-        guard textChars.count >= queryChars.count else { return nil }
-
-        var indices = Set<Int>()
-        var queryIndex = 0
-        for (textIndex, textChar) in textChars.enumerated() {
-            guard queryIndex < queryChars.count else { break }
-            if textChar == queryChars[queryIndex] {
-                indices.insert(textIndex)
-                queryIndex += 1
-            }
-        }
-        guard queryIndex == queryChars.count else { return nil }
-        return indices
     }
 
     struct ParsedQuery {
@@ -104,13 +96,22 @@ enum FuzzySearch {
     struct Ranking<Value> {
         private let parsed: ParsedQuery
         private let scalars: [[Unicode.Scalar]]
+        private let tokenBytes: [[UInt8]]
+        private let requiredUncasedBytes: [UInt8]
         private let limit: Int?
         private var heap: ScoreHeap<Value>
         private var matches = 0
+        private var lastSource: (bundleID: String?, name: String?, accepted: Bool)?
 
         init(parsed: ParsedQuery, limit: Int?) {
             self.parsed = parsed
             self.scalars = parsed.textTokens.map { Array($0.unicodeScalars) }
+            self.tokenBytes = parsed.textTokens.map { Array($0.utf8) }
+            self.requiredUncasedBytes = parsed.textTokens.map { token in
+                token.unicodeScalars.filter {
+                    (48...57).contains($0.value) || (0x3400...0x4DBF).contains($0.value) || (0x4E00...0x9FFF).contains($0.value)
+                }.flatMap { $0.utf8 }
+            }.max(by: { $0.count < $1.count }) ?? []
             self.limit = limit
             self.heap = ScoreHeap(limit: limit)
         }
@@ -124,13 +125,28 @@ enum FuzzySearch {
 
         mutating func consider(_ item: ClipboardItem, value: Value) {
             if let type = parsed.typeFilter, item.type != type { return }
-            if let app = parsed.appFilter,
-               item.sourceBundleID?.lowercased().contains(app) != true,
-               item.sourceAppName?.lowercased().contains(app) != true { return }
+            if let app = parsed.appFilter {
+                if let lastSource, lastSource.bundleID == item.sourceBundleID, lastSource.name == item.sourceAppName {
+                    if !lastSource.accepted { return }
+                } else {
+                    let accepted = item.sourceBundleID?.lowercased().contains(app) == true
+                        || item.sourceAppName?.lowercased().contains(app) == true
+                    lastSource = (item.sourceBundleID, item.sourceAppName, accepted)
+                    if !accepted { return }
+                }
+            }
             let score: Int
             if parsed.hasTextQuery {
                 let original = item.type == .image ? (item.ocrText ?? "") : item.content
+                if !requiredUncasedBytes.isEmpty,
+                   original.utf8.withContiguousStorageIfAvailable({ containsSubsequence(requiredUncasedBytes, in: $0) }) == false {
+                    return
+                }
                 let lower = original.lowercased()
+                if lower.utf8.count >= 96,
+                   lower.utf8.withContiguousStorageIfAvailable({ bytes in
+                       tokenBytes.allSatisfy { containsSubsequence($0, in: bytes) }
+                   }) == false { return }
                 var total = 0
                 for token in scalars {
                     guard let part = subsequenceScore(queryScalars: token, in: lower, original: original) else { return }
@@ -147,6 +163,16 @@ enum FuzzySearch {
             heap.push(score: score, offset: matches, item: value)
             matches += 1
         }
+    }
+
+    private static func containsSubsequence(_ token: [UInt8], in bytes: UnsafeBufferPointer<UInt8>) -> Bool {
+        var offset = 0
+        for byte in token {
+            guard offset < bytes.count, let start = bytes.baseAddress,
+                  let found = memchr(start + offset, Int32(byte), bytes.count - offset) else { return false }
+            offset = UnsafeRawPointer(start).distance(to: UnsafeRawPointer(found)) + 1
+        }
+        return true
     }
 
     private struct ScoreHeap<Value> {

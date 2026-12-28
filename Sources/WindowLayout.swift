@@ -48,6 +48,20 @@ enum PopupPlacement {
 private final class PopupPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if super.performKeyEquivalent(with: event) { return true }
+        guard event.modifierFlags.intersection([.command, .option, .shift, .control]) == .command,
+              let editor = firstResponder as? NSTextView, editor.isEditable, !editor.hasMarkedText() else { return false }
+        switch event.charactersIgnoringModifiers?.lowercased() {
+        case "v": editor.pasteAsPlainText(nil)
+        case "a": editor.selectAll(nil)
+        case "x": editor.cut(nil)
+        case "c": editor.copy(nil)
+        default: return false
+        }
+        return true
+    }
 }
 
 enum PopupPresentation {
@@ -57,22 +71,14 @@ enum PopupPresentation {
     }
 
     static func present(_ panel: NSPanel) {
-        let finalFrame = panel.frame
-        let shrunk = NSRect(
-            x: finalFrame.midX - finalFrame.width * 0.485,
-            y: finalFrame.midY - finalFrame.height * 0.485,
-            width: finalFrame.width * 0.97,
-            height: finalFrame.height * 0.97
-        )
         panel.alphaValue = 0
-        panel.setFrame(shrunk, display: false)
         panel.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+        panel.animateClipboardContent(appearing: true)
         NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = 0.16
+            ctx.duration = ShelfMotion.open
             ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
             panel.animator().alphaValue = 1
-            panel.animator().setFrame(finalFrame, display: true)
         }
     }
 
@@ -81,8 +87,9 @@ enum PopupPresentation {
             panel.close()
             return
         }
+        panel.animateClipboardContent(appearing: false)
         NSAnimationContext.runAnimationGroup({ ctx in
-            ctx.duration = 0.12
+            ctx.duration = ShelfMotion.close
             ctx.timingFunction = CAMediaTimingFunction(name: .easeIn)
             panel.animator().alphaValue = 0
         }, completionHandler: {
@@ -199,8 +206,10 @@ private struct BoolPopupWindowPresenter<PopupContent: View>: NSViewRepresentable
             panel.hasShadow = true
             panel.backgroundColor = .windowBackgroundColor
             panel.isOpaque = true
-            panel.appearance = NSAppearance(named: .darkAqua)
-            panel.contentViewController = NSHostingController(rootView: rootView)
+            let controller = NSHostingController(rootView: rootView)
+            controller.sizingOptions = []
+            panel.contentViewController = controller
+            panel.setFrame(NSRect(origin: panel.frame.origin, size: size), display: false)
 
             if let parentWindow = anchorView?.window {
                 let frame = parentWindow.frame
@@ -322,8 +331,10 @@ private struct ItemPopupWindowPresenter<Item: Identifiable, PopupContent: View>:
             panel.hasShadow = true
             panel.backgroundColor = .windowBackgroundColor
             panel.isOpaque = true
-            panel.appearance = NSAppearance(named: .darkAqua)
-            panel.contentViewController = NSHostingController(rootView: rootView)
+            let controller = NSHostingController(rootView: rootView)
+            controller.sizingOptions = []
+            panel.contentViewController = controller
+            panel.setFrame(NSRect(origin: panel.frame.origin, size: size), display: false)
 
             if let parentWindow = anchorView?.window {
                 let frame = parentWindow.frame
@@ -382,6 +393,8 @@ extension View {
     func standardPopupLayout(size: CGSize = WindowLayout.popupSize) -> some View {
         self
             .frame(width: size.width, height: size.height)
+            .background(DesignSystem.panel)
+            .ignoresSafeArea(.container, edges: .top)
             .background(
                 WindowConfigurator { window in
                     window.isMovableByWindowBackground = true
@@ -410,21 +423,24 @@ extension View {
     func standardEditorSurface(cornerRadius: CGFloat = DesignSystem.Radius.editor) -> some View {
         self
             .scrollContentBackground(.hidden)
-            .background(Color(NSColor.textBackgroundColor))
             .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .stroke(Color.gray.opacity(0.22), lineWidth: 1)
-            )
+            .shelfSurface(radius: cornerRadius)
     }
 }
 
 enum DesignSystem {
+    static let panel = Color(nsColor: NSColor(name: nil) { appearance in
+        if appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua {
+            return NSColor(srgbRed: 0.13, green: 0.14, blue: 0.17, alpha: 1)
+        }
+        return NSColor(srgbRed: 0.953, green: 0.96, blue: 0.977, alpha: 1)
+    })
+
     enum Radius {
-        static let badge: CGFloat = 3
-        static let control: CGFloat = 6
-        static let card: CGFloat = 8
-        static let editor: CGFloat = 10
+        static let badge: CGFloat = 5
+        static let control: CGFloat = 8
+        static let card: CGFloat = 11
+        static let editor: CGFloat = 12
     }
 
     enum Spacing {
@@ -438,7 +454,7 @@ enum DesignSystem {
     }
 
     enum FontSize {
-        static let sheetTitle: CGFloat = 14
+        static let sheetTitle: CGFloat = 15
         static let body: CGFloat = 13
         static let secondary: CGFloat = 12
         static let caption: CGFloat = 11
@@ -447,14 +463,93 @@ enum DesignSystem {
 
     enum Header {
         static let horizontalPadding: CGFloat = 20
-        static let verticalPadding: CGFloat = 14
-        static let closeIconSize: CGFloat = 16
-        static let actionIconSize: CGFloat = 16
+        static let verticalPadding: CGFloat = 10
+        static let closeIconSize: CGFloat = 12
+        static let actionIconSize: CGFloat = 14
     }
 
     enum Footer {
         static let horizontalPadding: CGFloat = 20
         static let verticalPadding: CGFloat = 12
+    }
+}
+
+struct ShelfButtonStyle: ButtonStyle {
+    var selected = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.isEnabled) private var enabled
+    @State private var hovered = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .contentShape(Rectangle())
+            .background {
+                RoundedRectangle(cornerRadius: DesignSystem.Radius.control, style: .continuous)
+                    .fill(selected ? Color.accentColor.opacity(0.16) : Color.primary.opacity(configuration.isPressed ? 0.13 : hovered ? 0.075 : 0))
+            }
+            .opacity(enabled ? 1 : 0.45)
+            .scaleEffect(!reduceMotion && configuration.isPressed ? 0.96 : 1)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.1), value: configuration.isPressed)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hovered)
+            .onHover { hovered = $0 }
+    }
+}
+
+struct ShelfTab: View {
+    let title: String
+    let icon: String
+    let selected: Bool
+    let namespace: Namespace.ID
+    var compact = false
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                if !compact {
+                    Image(systemName: icon)
+                        .font(.system(size: 12, weight: .medium))
+                }
+                Text(title)
+                    .font(.system(size: 12, weight: .medium))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(selected ? Color.accentColor : Color.secondary)
+            .frame(maxWidth: .infinity, minHeight: 29)
+            .background {
+                if selected {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(Color.accentColor.opacity(0.14))
+                        .matchedGeometryEffect(id: "selection", in: namespace)
+                }
+            }
+        }
+        .buttonStyle(ShelfButtonStyle())
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+struct ShelfKey: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: 11, weight: .medium, design: .rounded))
+            .monospacedDigit()
+            .lineLimit(1)
+            .padding(.horizontal, 5)
+            .frame(minWidth: 19, minHeight: 19)
+            .background(Color.primary.opacity(0.065), in: RoundedRectangle(cornerRadius: 5))
+            .foregroundStyle(.secondary)
+    }
+}
+
+extension View {
+    func shelfSurface(radius: CGFloat = DesignSystem.Radius.card) -> some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        return background(Color(NSColor.controlBackgroundColor).opacity(0.62), in: shape)
+            .overlay(shape.strokeBorder(Color.primary.opacity(0.075), lineWidth: 1).allowsHitTesting(false))
     }
 }
 
@@ -482,11 +577,12 @@ struct SheetHeader<Trailing: View>: View {
                 trailing()
                 if let onClose {
                     Button(action: onClose) {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: DesignSystem.Header.closeIconSize))
-                            .foregroundStyle(.tertiary)
+                        Image(systemName: "xmark")
+                            .font(.system(size: DesignSystem.Header.closeIconSize, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 28, height: 28)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(ShelfButtonStyle())
                     .help(LanguageManager.shared.l("button.cancel"))
                     .accessibilityLabel(LanguageManager.shared.l("button.cancel"))
                 }
@@ -494,7 +590,7 @@ struct SheetHeader<Trailing: View>: View {
             .padding(.horizontal, DesignSystem.Header.horizontalPadding)
             .padding(.vertical, DesignSystem.Header.verticalPadding)
 
-            Divider().opacity(0.3)
+            Divider().opacity(0.6)
         }
     }
 }
@@ -509,8 +605,9 @@ struct SheetHeaderIconButton: View {
             Image(systemName: icon)
                 .font(.system(size: DesignSystem.Header.actionIconSize))
                 .foregroundStyle(.secondary)
+                .frame(width: 28, height: 28)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(ShelfButtonStyle())
         .help(help ?? "")
         .accessibilityLabel(help ?? "")
     }
@@ -521,12 +618,14 @@ struct SheetFooter<Content: View>: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Divider().opacity(0.3)
+            Divider().opacity(0.6)
             HStack(spacing: DesignSystem.Spacing.lg) {
                 content()
             }
             .padding(.horizontal, DesignSystem.Footer.horizontalPadding)
+            .controlSize(.regular)
             .padding(.vertical, DesignSystem.Footer.verticalPadding)
+            .background(Color.primary.opacity(0.025))
         }
     }
 }
@@ -554,11 +653,8 @@ struct SearchField: View {
             case .compact: return DesignSystem.Spacing.lg
             }
         }
-        var verticalPadding: CGFloat {
-            switch self {
-            case .regular: return 11
-            case .compact: return DesignSystem.Spacing.md
-            }
+        var height: CGFloat {
+            self == .regular ? 40 : 34
         }
     }
 
@@ -570,8 +666,11 @@ struct SearchField: View {
     var focus: FocusState<Bool>.Binding?
     @State private var isHovered = false
 
+    @FocusState private var localFocus: Bool
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+
     private var isFocused: Bool {
-        focus?.wrappedValue ?? false
+        focus?.wrappedValue ?? localFocus
     }
 
     var body: some View {
@@ -579,46 +678,39 @@ struct SearchField: View {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: size.iconSize, weight: .medium))
                 .foregroundStyle(isFocused ? Color.accentColor : Color.secondary)
-            Group {
-                if let focus {
-                    TextField(placeholder ?? lang.l("search.placeholder"), text: $text)
-                        .focused(focus)
-                } else {
-                    TextField(placeholder ?? lang.l("search.placeholder"), text: $text)
-                }
-            }
-            .textFieldStyle(.plain)
-            .font(.system(size: size.fontSize))
+            TextField(placeholder ?? lang.l("search.placeholder"), text: $text)
+                .focused(focus ?? $localFocus)
+                .textFieldStyle(.plain)
+                .font(.system(size: size.fontSize))
             if !text.isEmpty {
                 Button {
-                    withAnimation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.7)) {
-                        text = ""
-                    }
+                    text = ""
+                    (focus ?? $localFocus).wrappedValue = true
                 } label: {
                     Image(systemName: "xmark.circle.fill")
                         .font(.system(size: size.iconSize))
-                        .foregroundStyle(.quaternary)
+                        .foregroundStyle(.secondary)
+                        .frame(width: 18, height: 18)
                 }
                 .buttonStyle(.plain)
-                .transition(.scale(scale: 0.5).combined(with: .opacity))
+                .accessibilityLabel(lang.l("search.clearSearch"))
             }
         }
         .padding(.horizontal, size.horizontalPadding)
-        .padding(.vertical, size.verticalPadding)
-        .background(
+        .frame(height: size.height)
+        .shelfSurface(radius: DesignSystem.Radius.editor)
+        .overlay {
             RoundedRectangle(cornerRadius: DesignSystem.Radius.editor, style: .continuous)
-                .fill(Color.primary.opacity(isHovered || isFocused ? 0.09 : 0.06))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: DesignSystem.Radius.editor, style: .continuous)
-                .stroke(Color.accentColor.opacity(isFocused ? 0.55 : 0), lineWidth: 1)
-        )
+                .strokeBorder(isFocused ? Color.accentColor.opacity(0.72) : Color.primary.opacity(isHovered ? 0.15 : 0), lineWidth: 1.5)
+                .allowsHitTesting(false)
+        }
+        .contentShape(Rectangle())
+        .onTapGesture { (focus ?? $localFocus).wrappedValue = true }
         .padding(.horizontal, size == .regular ? DesignSystem.Spacing.lg : DesignSystem.Spacing.md)
-        .padding(.top, DesignSystem.Spacing.md)
-        .padding(.bottom, DesignSystem.Spacing.xs)
+        .padding(.vertical, size == .regular ? 4 : 7)
         .onHover { isHovered = $0 }
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: isFocused)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: isHovered)
+        .animation(reduceMotion || systemReduceMotion ? nil : .easeOut(duration: 0.15), value: isFocused)
+        .animation(reduceMotion || systemReduceMotion ? nil : .easeOut(duration: 0.15), value: isHovered)
     }
 }
 
@@ -626,9 +718,9 @@ struct TagBadge: View {
     let text: String
     var systemImage: String?
     var color: Color = .blue
-    var fontSize: CGFloat = 9
+    var fontSize: CGFloat = 10
 
-    init(_ text: String, systemImage: String? = nil, color: Color = .blue, fontSize: CGFloat = 9) {
+    init(_ text: String, systemImage: String? = nil, color: Color = .blue, fontSize: CGFloat = 10) {
         self.text = text
         self.systemImage = systemImage
         self.color = color
@@ -642,6 +734,7 @@ struct TagBadge: View {
                     .font(.system(size: fontSize))
             }
             Text(text)
+                .lineLimit(1)
                 .font(.system(size: fontSize, weight: .medium, design: .rounded))
         }
         .padding(.horizontal, DesignSystem.Spacing.sm)
@@ -660,17 +753,11 @@ struct EmptyStateView: View {
 
     var body: some View {
         VStack(spacing: DesignSystem.Spacing.xl - 2) {
-            ZStack {
-                Circle()
-                    .fill(Color.accentColor.opacity(0.1))
-                    .frame(width: 72, height: 72)
-                Circle()
-                    .stroke(Color.accentColor.opacity(0.15), lineWidth: 1)
-                    .frame(width: 72, height: 72)
-                Image(systemName: icon)
-                    .font(.system(size: 30, weight: .light))
-                    .foregroundStyle(Color.accentColor.opacity(0.8))
-            }
+            Image(systemName: icon)
+                .font(.system(size: 26, weight: .medium))
+                .foregroundStyle(Color.accentColor)
+                .frame(width: 58, height: 58)
+                .background(Color.accentColor.opacity(0.11), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
             Text(message)
                 .font(.system(size: DesignSystem.FontSize.body, weight: .medium))
                 .foregroundStyle(.secondary)
