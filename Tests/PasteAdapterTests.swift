@@ -112,6 +112,12 @@ final class PasteAdapterTests: XCTestCase {
         XCTAssertTrue(PasteAdapterUtils.looksLikeCode("def hello():\n    return 1"))
     }
 
+    func testCodeDetectionCountsOnlyNonemptyLinesAcrossSeparators() {
+        XCTAssertFalse(PasteAdapterUtils.looksLikeCode("\r\nfunc test() {}\r\n \t\n"))
+        XCTAssertTrue(PasteAdapterUtils.looksLikeCode("func f() {\u{2028}\treturn 3\r}"))
+        XCTAssertTrue(PasteAdapterUtils.looksLikeCode("func main() {\r\n" + String(repeating: "  \n", count: 10000) + "}"))
+    }
+
     func testLooksLikeCodeRejectsPlainText() {
         XCTAssertFalse(PasteAdapterUtils.looksLikeCode("hello world"))
     }

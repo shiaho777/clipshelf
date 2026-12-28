@@ -11,18 +11,21 @@ final class SemanticSearchService {
     private static let queue = DispatchQueue(label: "SemanticSearch.embedding", qos: .utility)
 
     private let sentenceModel: NLEmbedding?
-    private let wordModel: NLEmbedding?
+    private static let wordModel = NLEmbedding.wordEmbedding(for: .english)
     private let dimension: Int
 
     private let queryEmbeddingCache = NSCache<NSString, QueryVectorBox>()
 
-    var isAvailable: Bool { sentenceModel != nil || wordModel != nil }
+    var isAvailable: Bool { sentenceModel != nil || Self.wordModel != nil }
 
     static func isLikelyEnglishQuery(_ query: String) -> Bool {
-        let letters = query.unicodeScalars.filter { CharacterSet.letters.contains($0) }
-        guard !letters.isEmpty else { return false }
-        let asciiLetters = letters.filter { $0.isASCII }
-        return Double(asciiLetters.count) / Double(letters.count) >= 0.8
+        var letters = 0
+        var asciiLetters = 0
+        for scalar in query.unicodeScalars where CharacterSet.letters.contains(scalar) {
+            letters += 1
+            if scalar.isASCII { asciiLetters += 1 }
+        }
+        return letters > 0 && Double(asciiLetters) / Double(letters) >= 0.8
     }
 
     private final class QueryVectorBox {
@@ -34,14 +37,7 @@ final class SemanticSearchService {
         queryEmbeddingCache.countLimit = 32
         queryEmbeddingCache.totalCostLimit = 128 * 1024
         sentenceModel = NLEmbedding.sentenceEmbedding(for: .english)
-        wordModel = NLEmbedding.wordEmbedding(for: .english)
-        if let s = sentenceModel {
-            dimension = s.dimension
-        } else if let w = wordModel {
-            dimension = w.dimension
-        } else {
-            dimension = 0
-        }
+        dimension = sentenceModel?.dimension ?? Self.wordModel?.dimension ?? 0
     }
 
     func computeEmbedding(for text: String) -> [Float32]? {
@@ -52,14 +48,14 @@ final class SemanticSearchService {
             return vector.map { Float32($0) }
         }
 
-        if let model = wordModel {
+        if let model = Self.wordModel {
             return averageWordEmbedding(text: text, model: model)
         }
         return nil
     }
 
     static func scheduleEmbeddingBatch(
-        _ candidates: [(id: UUID, content: String)],
+        _ candidates: [(id: UUID, content: ClipboardText)],
         store: SQLiteHistoryStore,
         onNewEmbeddings: @escaping ([UUID: [Float32]]) -> Void
     ) {
@@ -69,7 +65,7 @@ final class SemanticSearchService {
             guard service.isAvailable else { return }
             var fresh: [UUID: [Float32]] = [:]
             for item in candidates {
-                guard let vector = autoreleasepool(invoking: { service.computeEmbedding(for: item.content) }) else { continue }
+                guard let vector = autoreleasepool(invoking: { service.computeEmbedding(for: item.content.value) }) else { continue }
                 store.saveEmbedding(vector, for: item.id)
                 fresh[item.id] = vector
             }

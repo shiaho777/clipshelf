@@ -1,6 +1,120 @@
 import Foundation
 import AppKit
 import CryptoKit
+import Compression
+
+private final class CompressedPayload: Sendable {
+    let bytes: Data
+    let originalCount: Int
+
+    init?(_ input: UnsafeRawBufferPointer) {
+        guard input.count >= 4096, let source = input.bindMemory(to: UInt8.self).baseAddress else { return nil }
+        let capacity = input.count - input.count / 4
+        let output = UnsafeMutablePointer<UInt8>.allocate(capacity: capacity)
+        defer { output.deallocate() }
+        let length = compression_encode_buffer(output, capacity, source, input.count, nil, COMPRESSION_LZ4)
+        guard length > 0 else { return nil }
+        bytes = Data(bytes: output, count: length)
+        originalCount = input.count
+    }
+
+    func decode(into output: UnsafeMutableBufferPointer<UInt8>) {
+        let length = bytes.withUnsafeBytes { encoded in
+            compression_decode_buffer(output.baseAddress!, originalCount, encoded.bindMemory(to: UInt8.self).baseAddress!, encoded.count, nil, COMPRESSION_LZ4)
+        }
+        precondition(length == originalCount)
+    }
+}
+
+struct ClipboardText: Hashable, Sendable {
+    private enum Storage: Sendable {
+        case plain(String)
+        case packed(CompressedPayload, Int)
+    }
+
+    private let storage: Storage
+
+    init(_ text: String, compact: Bool = true) {
+        if compact, text.utf8.count >= 8192 {
+            var source = text
+            if let payload = source.withUTF8({ CompressedPayload(UnsafeRawBufferPointer($0)) }) {
+                storage = .packed(payload, text.hashValue)
+                return
+            }
+        }
+        storage = .plain(text)
+    }
+
+    var value: String {
+        switch storage {
+        case .plain(let text): return text
+        case .packed(let payload, _):
+            return String(unsafeUninitializedCapacity: payload.originalCount) { output in
+                payload.decode(into: output)
+                return payload.originalCount
+            }
+        }
+    }
+
+    var isEmpty: Bool {
+        if case .plain(let text) = storage { return text.isEmpty }
+        return false
+    }
+
+    var storedByteCount: Int {
+        switch storage {
+        case .plain(let text): return text.utf8.count
+        case .packed(let payload, _): return payload.bytes.count
+        }
+    }
+
+    func hash(into hasher: inout Hasher) {
+        switch storage {
+        case .plain(let text): hasher.combine(text.hashValue)
+        case .packed(_, let hash): hasher.combine(hash)
+        }
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        if case .packed(let a, _) = lhs.storage, case .packed(let b, _) = rhs.storage, a === b { return true }
+        return lhs.value == rhs.value
+    }
+}
+
+private enum RichTextPayload: Equatable, Sendable {
+    case plain(Data)
+    case packed(CompressedPayload)
+
+    init(_ data: Data) {
+        if data.count >= 4096, let payload = data.withUnsafeBytes({ CompressedPayload($0) }) {
+            self = .packed(payload)
+        } else {
+            self = .plain(data)
+        }
+    }
+
+    var value: Data {
+        switch self {
+        case .plain(let data): return data
+        case .packed(let payload):
+            var data = Data(count: payload.originalCount)
+            data.withUnsafeMutableBytes { payload.decode(into: $0.bindMemory(to: UInt8.self)) }
+            return data
+        }
+    }
+
+    var storedBytes: Data {
+        switch self {
+        case .plain(let data): return data
+        case .packed(let payload): return payload.bytes
+        }
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        if case .packed(let a) = lhs, case .packed(let b) = rhs, a === b { return true }
+        return lhs.value == rhs.value
+    }
+}
 
 private final class FilePathCacheBox: NSObject {
     let paths: [String]
@@ -13,18 +127,25 @@ private final class FilePathCacheBox: NSObject {
 private enum ClipboardFilePathCache {
     private static let cache: NSCache<NSString, FilePathCacheBox> = {
         let cache = NSCache<NSString, FilePathCacheBox>()
-        cache.countLimit = 4_096
+        cache.countLimit = 256
+        cache.totalCostLimit = 512 * 1024
         return cache
     }()
 
     static func paths(for content: String) -> [String] {
+        let length = content.utf8.count
+        guard length <= 16 * 1024 else { return parse(content) }
         let key = content as NSString
         if let cached = cache.object(forKey: key) {
             return cached.paths
         }
         let paths = parse(content)
-        cache.setObject(FilePathCacheBox(paths), forKey: key)
+        cache.setObject(FilePathCacheBox(paths), forKey: key, cost: length * 2 + paths.count * 32)
         return paths
+    }
+
+    static func clear() {
+        cache.removeAllObjects()
     }
 
     private static func parse(_ content: String) -> [String] {
@@ -39,9 +160,32 @@ private enum ClipboardFilePathCache {
 
 struct ClipboardItem: Identifiable, Codable, Equatable {
     let id: UUID
-    var content: String
+    private(set) var text: ClipboardText
+    private var richText: RichTextPayload?
+    var content: String {
+        get { text.value }
+        set { text = ClipboardText(newValue) }
+    }
     var imageData: Data?
-    var rtfData: Data?
+    var rtfData: Data? {
+        get { richText?.value }
+        set { richText = newValue.map(RichTextPayload.init) }
+    }
+
+    var storedRTFByteCount: Int { richText?.storedBytes.count ?? 0 }
+
+    func hashRichText(into hasher: inout Hasher) {
+        guard let richText else {
+            hasher.combine(-1)
+            return
+        }
+        switch richText {
+        case .plain(let bytes): hasher.combine(bytes.count)
+        case .packed(let payload): hasher.combine(payload.originalCount)
+        }
+        richText.storedBytes.withUnsafeBytes { hasher.combine(bytes: $0) }
+    }
+
     let type: ItemType
     var timestamp: Date
     var isPinned: Bool
@@ -65,11 +209,11 @@ struct ClipboardItem: Identifiable, Codable, Equatable {
         case id, content, imageData, rtfData, type, timestamp, isPinned, useCount, imageHash, imageFileName, ocrText, sourceBundleID, sourceAppName, isSensitive, expiresAt, isScreenshot
     }
     
-    init(id: UUID = UUID(), content: String = "", imageData: Data? = nil, rtfData: Data? = nil, type: ItemType = .text, timestamp: Date = Date(), isPinned: Bool = false, useCount: Int = 0, imageHash: String? = nil, imageFileName: String? = nil, ocrText: String? = nil, sourceBundleID: String? = nil, sourceAppName: String? = nil, isSensitive: Bool = false, expiresAt: Date? = nil, isScreenshot: Bool = false) {
+    init(id: UUID = UUID(), content: String = "", imageData: Data? = nil, rtfData: Data? = nil, type: ItemType = .text, timestamp: Date = Date(), isPinned: Bool = false, useCount: Int = 0, imageHash: String? = nil, imageFileName: String? = nil, ocrText: String? = nil, sourceBundleID: String? = nil, sourceAppName: String? = nil, isSensitive: Bool = false, expiresAt: Date? = nil, isScreenshot: Bool = false, compactText: Bool = true) {
         self.id = id
-        self.content = content
+        self.text = ClipboardText(content, compact: compactText)
         self.imageData = imageData
-        self.rtfData = rtfData
+        self.richText = rtfData.map(RichTextPayload.init)
         self.type = type
         self.timestamp = timestamp
         self.isPinned = isPinned
@@ -87,8 +231,8 @@ struct ClipboardItem: Identifiable, Codable, Equatable {
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = try container.decode(UUID.self, forKey: .id)
-        content = try container.decodeIfPresent(String.self, forKey: .content) ?? ""
-        rtfData = try container.decodeIfPresent(Data.self, forKey: .rtfData)
+        text = ClipboardText(try container.decodeIfPresent(String.self, forKey: .content) ?? "")
+        richText = try container.decodeIfPresent(Data.self, forKey: .rtfData).map(RichTextPayload.init)
         type = try container.decode(ItemType.self, forKey: .type)
         timestamp = try container.decode(Date.self, forKey: .timestamp)
         isPinned = try container.decodeIfPresent(Bool.self, forKey: .isPinned) ?? false
@@ -128,6 +272,7 @@ struct ClipboardItem: Identifiable, Codable, Equatable {
     }
     
     var displayText: String {
+        let content = text.value
         let prefix = content.prefix(50)
         return prefix.endIndex == content.endIndex ? content : String(prefix) + "..."
     }
@@ -136,14 +281,18 @@ struct ClipboardItem: Identifiable, Codable, Equatable {
         (type == .image || type == .fileURL) ? .empty : ContentDetector.analyze(content)
     }
 
+    static func clearFilePathCache() {
+        ClipboardFilePathCache.clear()
+    }
+
     var filePaths: [String] {
         guard type == .fileURL else { return [] }
         return ClipboardFilePathCache.paths(for: content)
     }
     
     static func == (lhs: ClipboardItem, rhs: ClipboardItem) -> Bool {
-        lhs.id == rhs.id && lhs.content == rhs.content && lhs.imageData == rhs.imageData &&
-        lhs.rtfData == rhs.rtfData && lhs.type == rhs.type && lhs.timestamp == rhs.timestamp &&
+        lhs.id == rhs.id && lhs.text == rhs.text && lhs.imageData == rhs.imageData &&
+        lhs.richText == rhs.richText && lhs.type == rhs.type && lhs.timestamp == rhs.timestamp &&
         lhs.isPinned == rhs.isPinned && lhs.useCount == rhs.useCount && lhs.imageHash == rhs.imageHash &&
         lhs.imageFileName == rhs.imageFileName && lhs.ocrText == rhs.ocrText &&
         lhs.sourceBundleID == rhs.sourceBundleID && lhs.sourceAppName == rhs.sourceAppName &&

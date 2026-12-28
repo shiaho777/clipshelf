@@ -28,9 +28,9 @@ final class ClipboardEmbeddingCache {
     }
 
     private func request(_ items: [ClipboardItem], store: SQLiteHistoryStore) {
-        let candidates = items.compactMap { item -> (id: UUID, content: String)? in
+        let candidates = items.compactMap { item -> (id: UUID, content: ClipboardText)? in
             guard vectors[item.id] == nil, ClipboardEmbeddingPolicy.isEligible(item) else { return nil }
-            return (item.id, item.content)
+            return (item.id, item.text)
         }
         SemanticSearchService.scheduleEmbeddingBatch(candidates, store: store) { [weak self] fresh in
             guard let self else { return }

@@ -7,19 +7,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-### Fixed
-- Images with a successful but empty OCR result no longer trigger repeated scans at each launch. Failed scans remain eligible for retry.
-- Forwarded keystrokes, cancelled saves and completed saves no longer retain events or clipboard snapshots during long sessions.
-- Main panel, Quick Paste, queue and Shortcuts now use the same destination for formatting and sending a paste. Explicit plain text and copy-only actions bypass adapters. Adding to the queue no longer pastes the previous clipboard contents.
-- Fuzzy and metadata searches cover stored history, including older OCR text and matches beyond the first 256 characters. Older results can be edited, pinned and deleted.
+## [1.3.5] - 2026-12-29
 
 ### Changed
-- ClipShelf listens for keystrokes only when snippet expansion is enabled and a shortcut exists. Clipboard deduplication releases its text after the comparison window and skips substring scans.
-- OCR runs in a local helper that exits between bursts. It maps saved images read-only, receives inline images in one buffer and uses a memory-efficient allocator configuration. Recognition languages, original pixels, accuracy settings and text correction are unchanged.
-- Adding a clip to a full recent history updates individual index entries. The database is only checked for excess rows when a copy could reach the history limit.
-- The history panel is created on demand. Closing it releases the view and its image caches. Thumbnail generation no longer caches original images, and SQLite tracks changes without keeping a second copy of historical text and attachments.
-- Search ranks results across memory and SQLite on a background task, cancels superseded queries and loads full records in batches.
-- Separated paste coordination, panel search, drag providers, embedding caching and SQLite search, schema and row decoding from the main views and stores.
+- ClipShelf keeps large text and rich text compressed in memory when lossless compression saves at least 25%. Incompressible items stay in their original representation.
+- Offscreen rows release their content. Closing the panel clears temporary previews, file path lookups and content detection caches.
+- Search reads fewer columns for ranking. Semantic search loads its fallback word model only when needed. These changes leave saved content and rich text intact.
+
+## [1.3.4] - 2026-12-29
+
+### Changed
+- The OCR helper reads saved images through a read-only file mapping. Inline images arrive in a single buffer to avoid extra copies during batch recognition.
+- The helper checks that input files are regular files within the image store and enforces size limits before reading them.
+- The helper uses a more space-efficient allocator. It still processes the original pixels with the same Vision settings and text correction.
+
+## [1.3.3] - 2026-12-29
+
+### Changed
+- Vision OCR runs in a local helper that exits after each burst, allowing macOS to reclaim recognition resources. The recognition languages and accuracy settings are unchanged.
+- Images successfully scanned with no readable text are no longer rescanned on every launch. Failed scans can still be retried.
+- New copies update only affected index entries. History size is checked when a copy could reach the limit. Snippet monitoring runs only when expansion is enabled and a shortcut exists.
+
+## [1.3.2] - 2026-12-29
+
+### Changed
+- The history panel is created on first use. Closing it releases the view and image caches. Thumbnail generation avoids retaining a full-size copy of every image.
+- Forwarded keyboard events and completed or cancelled saves no longer keep earlier clipboard snapshots alive during long sessions.
+- SQLite tracks modified records without keeping another full copy of the history. Background search and semantic indexing also retain less temporary data.
+
+## [1.3.1] - 2026-12-29
+
+### Changed
+- Search covers older entries in SQLite as well as recent items, including OCR text, source apps and matches beyond the first 256 characters. Type and app filters apply to the full search.
+- Edit, pin or delete older search results directly. Searches run in the background and a new query cancels pending pages from the previous one.
+- The main panel, Quick Paste, the paste queue and Shortcuts now use a consistent destination for formatting and delivery. Choosing plain text bypasses formatting, and preparing a queue no longer pastes the previous clipboard contents.
 
 ## [1.3.0] - 2026-11-16
 

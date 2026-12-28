@@ -2,7 +2,7 @@ import Foundation
 
 struct ClipboardContentIndexKey: Hashable {
     let type: ClipboardItem.ItemType
-    let content: String
+    let content: ClipboardText
 }
 
 @MainActor
@@ -175,7 +175,7 @@ final class ClipboardHistoryIndex {
         guard !item.isPinned else { return }
         switch item.type {
         case .text, .richText, .fileURL:
-            unpinnedIDsByContentKey[ClipboardContentIndexKey(type: item.type, content: item.content), default: []].insert(item.id)
+            unpinnedIDsByContentKey[ClipboardContentIndexKey(type: item.type, content: item.text), default: []].insert(item.id)
         case .image:
             if let hash = item.imageHash {
                 unpinnedImageIDsByHash[hash, default: []].insert(item.id)
@@ -187,7 +187,7 @@ final class ClipboardHistoryIndex {
         guard !item.isPinned else { return }
         switch item.type {
         case .text, .richText, .fileURL:
-            let key = ClipboardContentIndexKey(type: item.type, content: item.content)
+            let key = ClipboardContentIndexKey(type: item.type, content: item.text)
             unpinnedIDsByContentKey[key]?.remove(item.id)
             if unpinnedIDsByContentKey[key]?.isEmpty == true {
                 unpinnedIDsByContentKey.removeValue(forKey: key)

@@ -38,6 +38,12 @@ final class SQLiteHistoryStore: ClipboardHistoryStore, @unchecked Sendable {
         }
     }
 
+    func releaseCachedPages() {
+        withDatabaseLock {
+            if let db { sqlite3_db_release_memory(db) }
+        }
+    }
+
     func optimizeForClose() {
         withDatabaseLock {
             exec("PRAGMA optimize")
@@ -509,6 +515,7 @@ final class SQLiteHistoryStore: ClipboardHistoryStore, @unchecked Sendable {
             exec("PRAGMA journal_mode=WAL")
             exec("PRAGMA synchronous=NORMAL")
             exec("PRAGMA busy_timeout=5000")
+            exec("PRAGMA cache_size=-1024")
         }
     }
 
@@ -551,7 +558,7 @@ final class SQLiteHistoryStore: ClipboardHistoryStore, @unchecked Sendable {
     static func persistenceFingerprint(of item: ClipboardItem) -> Int {
         var hasher = Hasher()
         hasher.combine(item.id)
-        hasher.combine(item.content)
+        hasher.combine(item.text)
         hasher.combine(item.type)
         hasher.combine(item.isPinned)
         hasher.combine(item.imageHash)
@@ -563,9 +570,8 @@ final class SQLiteHistoryStore: ClipboardHistoryStore, @unchecked Sendable {
         hasher.combine(item.expiresAt)
         hasher.combine(item.isScreenshot)
         hasher.combine(item.imageData?.count ?? -1)
-        hasher.combine(item.rtfData?.count ?? -1)
+        item.hashRichText(into: &hasher)
         if let data = item.imageData { data.withUnsafeBytes { hasher.combine(bytes: $0) } }
-        if let data = item.rtfData { data.withUnsafeBytes { hasher.combine(bytes: $0) } }
         return hasher.finalize()
     }
 

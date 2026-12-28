@@ -1,4 +1,5 @@
 import XCTest
+import SQLite3
 import AppKit
 @testable import ClipShelf
 
@@ -158,6 +159,55 @@ final class ClipboardManagerTests: XCTestCase {
         XCTAssertNil(mgr.item(byID: originalID))
         XCTAssertEqual(mgr.items.filter { $0.content == "duplicate" }.count, 1)
         XCTAssertEqual(mgr.items.first?.content, "duplicate")
+    }
+
+    func testLargeClipboardPayloadsKeepTheirExactBytesAcrossCopiesAndEdits() throws {
+        let text = String(repeating: "e\u{301} 中文 👩🏽‍💻\r\n", count: 4096)
+        let rtf = Data(String(repeating: "{\\b formatted text}\\par\n", count: 4096).utf8)
+        let item = ClipboardItem(content: text, rtfData: rtf, type: .richText)
+        XCTAssertLessThan(item.text.storedByteCount, text.utf8.count / 4)
+        XCTAssertLessThan(item.storedRTFByteCount, rtf.count / 4)
+        let encoded = try JSONEncoder().encode(item)
+        let restored = try JSONDecoder().decode(ClipboardItem.self, from: encoded)
+        XCTAssertEqual(Array(restored.content.utf8), Array(text.utf8))
+        XCTAssertEqual(restored.rtfData, rtf)
+        XCTAssertEqual(item, restored)
+        var edited = item
+        edited.content = "replacement"
+        edited.rtfData = nil
+        XCTAssertEqual(edited.content, "replacement")
+        XCTAssertNil(edited.rtfData)
+        XCTAssertEqual(item.content, text)
+        XCTAssertEqual(item.rtfData, rtf)
+    }
+
+    func testRichTextFallbackForUncompressibleAndEmptyData() {
+        var bytes = Data(count: 65536)
+        bytes.withUnsafeMutableBytes { arc4random_buf($0.baseAddress!, $0.count) }
+        var item = ClipboardItem(content: "sample", rtfData: bytes, type: .richText)
+        XCTAssertEqual(item.storedRTFByteCount, bytes.count)
+        XCTAssertEqual(item.rtfData, bytes)
+        item.rtfData = Data()
+        XCTAssertEqual(item.rtfData, Data())
+        item.rtfData = nil
+        XCTAssertNil(item.rtfData)
+    }
+
+    func testLargeTextLookupPreservesUnicodeEqualityAndPinnedCopies() throws {
+        let manager = makeManager()
+        let text = String(repeating: "cafe\u{301} clipboard ", count: 2000)
+        let equivalent = text.precomposedStringWithCanonicalMapping
+        XCTAssertEqual(ClipboardText(text), ClipboardText(equivalent, compact: false))
+        XCTAssertEqual(ClipboardText(text).hashValue, ClipboardText(equivalent, compact: false).hashValue)
+        let pin = manager.addTextItem(content: text, autoPin: true)
+        let old = manager.addTextItem(content: text)
+        let new = manager.addTextItem(content: equivalent)
+        XCTAssertNil(manager.item(byID: old.id))
+        XCTAssertEqual(manager.items.map(\.id), [pin.id, new.id])
+        XCTAssertEqual(Set(manager.search("clipboard").map(\.id)), [pin.id, new.id])
+        let edited = try XCTUnwrap(manager.updateItemContent(new, newContent: "changed"))
+        XCTAssertEqual(edited.content, "changed")
+        XCTAssertEqual(manager.search("clipboard").map(\.id), [pin.id])
     }
 
     func testAddRichTextItem() {

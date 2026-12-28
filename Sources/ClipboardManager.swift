@@ -386,6 +386,7 @@ class ClipboardManager: ObservableObject {
 
     
     deinit {
+        pendingMemoryRelease?.cancel()
         monitor.stop()
         cleanupTimer?.invalidate()
         expirySweepTimer?.invalidate()
@@ -531,15 +532,15 @@ class ClipboardManager: ObservableObject {
 
     @discardableResult
     func addTextItem(content: String, sourceBundleID: String? = nil, sourceAppName: String? = nil, isSensitive: Bool = false, expiresAt: Date? = nil, autoPin: Bool = false) -> ClipboardItem {
-        let duplicateIDs = historyIndex.unpinnedIDsByContentKey[ClipboardContentIndexKey(type: .text, content: content)] ?? []
         let item = ClipboardItem(content: content, type: .text, isPinned: autoPin, sourceBundleID: sourceBundleID, sourceAppName: sourceAppName, isSensitive: isSensitive, expiresAt: expiresAt)
+        let duplicateIDs = historyIndex.unpinnedIDsByContentKey[ClipboardContentIndexKey(type: .text, content: item.text)] ?? []
         return insertNewHistoryItem(item, duplicateIDs: duplicateIDs, scheduleEmbedding: true)
     }
 
     @discardableResult
     func addRichTextItem(content: String, rtfData: Data, sourceBundleID: String? = nil, sourceAppName: String? = nil, isSensitive: Bool = false, expiresAt: Date? = nil, autoPin: Bool = false) -> ClipboardItem {
-        let duplicateIDs = historyIndex.unpinnedIDsByContentKey[ClipboardContentIndexKey(type: .richText, content: content)] ?? []
         let item = ClipboardItem(content: content, rtfData: rtfData, type: .richText, isPinned: autoPin, sourceBundleID: sourceBundleID, sourceAppName: sourceAppName, isSensitive: isSensitive, expiresAt: expiresAt)
+        let duplicateIDs = historyIndex.unpinnedIDsByContentKey[ClipboardContentIndexKey(type: .richText, content: item.text)] ?? []
         return insertNewHistoryItem(item, duplicateIDs: duplicateIDs, scheduleEmbedding: true)
     }
 
@@ -605,10 +606,10 @@ class ClipboardManager: ObservableObject {
                          isSensitive: Bool = false, expiresAt: Date? = nil, autoPin: Bool = false, isScreenshot: Bool = false) -> ClipboardItem {
         guard !paths.isEmpty else { return ClipboardItem(content: "", type: .fileURL) }
         let content = ClipboardContentCodec.encodeFilePaths(paths)
-        let duplicateIDs = historyIndex.unpinnedIDsByContentKey[ClipboardContentIndexKey(type: .fileURL, content: content)] ?? []
         let item = ClipboardItem(content: content, type: .fileURL, isPinned: autoPin,
                                  sourceBundleID: sourceBundleID, sourceAppName: sourceAppName,
                                  isSensitive: isSensitive, expiresAt: expiresAt, isScreenshot: isScreenshot)
+        let duplicateIDs = historyIndex.unpinnedIDsByContentKey[ClipboardContentIndexKey(type: .fileURL, content: item.text)] ?? []
         return insertNewHistoryItem(item, duplicateIDs: duplicateIDs)
     }
 
@@ -808,6 +809,19 @@ class ClipboardManager: ObservableObject {
     func flushPendingWrites() {
         applyPendingUseCountsToItems()
         persistence.flushAll(items: items)
+    }
+
+    private var pendingMemoryRelease: Task<Void, Never>?
+
+    func releaseUnusedMemory() {
+        pendingMemoryRelease?.cancel()
+        let store = historyStore as? SQLiteHistoryStore
+        pendingMemoryRelease = Task.detached(priority: .utility) {
+            do { try await Task.sleep(nanoseconds: 350_000_000) } catch { return }
+            guard !Task.isCancelled else { return }
+            store?.releaseCachedPages()
+            malloc_zone_pressure_relief(nil, 0)
+        }
     }
 
     func prepareForTermination() {

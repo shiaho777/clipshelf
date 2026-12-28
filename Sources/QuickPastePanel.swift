@@ -116,6 +116,7 @@ class QuickPastePanel: ObservableObject {
                 self.panel?.alphaValue = 1
                 self.panel = nil
                 self.hostingController = nil
+                self.clipboardManager?.releaseUnusedMemory()
             }
         })
         if let monitor = clickMonitor {

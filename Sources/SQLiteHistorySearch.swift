@@ -8,6 +8,7 @@ extension SQLiteHistoryStore {
         guard sqlite3_open_v2(dbURL.path, &connection, SQLITE_OPEN_READONLY, nil) == SQLITE_OK,
               let db = connection else { throw StoreError.databaseNotOpen }
         sqlite3_busy_timeout(db, 1000)
+        sqlite3_exec(db, "PRAGMA cache_size=-512", nil, nil, nil)
         sqlite3_progress_handler(db, 1000, { _ in Task.isCancelled ? 1 : 0 }, nil)
         return try body(db)
     }

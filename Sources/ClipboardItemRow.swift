@@ -25,6 +25,10 @@ struct SourceAppIcon: View {
         return c
     }()
 
+    static func clearCache() {
+        cache.removeAllObjects()
+    }
+
     static func cachedImage(for bundleID: String?) -> NSImage? {
         guard let bundleID, !bundleID.isEmpty else { return nil }
         let key = bundleID as NSString
@@ -82,6 +86,10 @@ enum SecretMasker {
         let t = match.trimmingCharacters(in: .whitespacesAndNewlines)
         guard t.count > 8 else { return "••••••" }
         return String(t.prefix(3)) + "••••••" + String(t.suffix(2))
+    }
+
+    static func clearCache() {
+        maskCache.removeAllObjects()
     }
 
     static func masked(_ text: String) -> String? {
@@ -151,7 +159,14 @@ struct ClipboardItemRow: View {
         return c
     }()
 
+    static func clearCaches() {
+        codeVerdictCache.removeAllObjects()
+        SecretMasker.clearCache()
+        SourceAppIcon.clearCache()
+    }
+
     private static func isCodeContent(_ content: String) -> Bool {
+        guard content.utf8.count <= 4096 else { return PasteAdapterUtils.looksLikeCode(content) }
         let key = content as NSString
         if let hit = codeVerdictCache.object(forKey: key) { return hit.boolValue }
         let verdict = PasteAdapterUtils.looksLikeCode(content)
@@ -515,6 +530,10 @@ struct ClipboardItemRow: View {
         .onDrop(of: [.text, .plainText, .utf8PlainText, .image, .fileURL, .data], isTargeted: $isDropTargeted) { providers in
             drag.handleDrop(providers)
         }
+        .onDisappear {
+            loadedImage = nil
+            if RowHoverTracker.shared.itemID == item.id { RowHoverTracker.shared.set(nil) }
+        }
         .task(id: item.id) {
             guard item.type == .image, loadedImage == nil, cachedRowThumbnail == nil, image == nil else { return }
             let fileName = imageURL?.lastPathComponent ?? item.imageFileName
@@ -527,7 +546,7 @@ struct ClipboardItemRow: View {
                 }
             }.value
             guard !Task.isCancelled else { return }
-            loadedImage = imageData.flatMap(NSImage.init(data:))
+            loadedImage = cachedRowThumbnail ?? imageData.flatMap(NSImage.init(data:))
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel(accessibilityDescription)

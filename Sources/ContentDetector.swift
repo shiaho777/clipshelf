@@ -80,10 +80,16 @@ struct ContentDetector {
     
     private static let analysisCache: NSCache<NSString, ContentDetectionBox> = {
         let cache = NSCache<NSString, ContentDetectionBox>()
-        cache.countLimit = 1024
+        cache.countLimit = 512
+        cache.totalCostLimit = 512 * 1024
         return cache
     }()
     
+    static func clearCaches() {
+        analysisCache.removeAllObjects()
+        filePathCache.removeAllObjects()
+    }
+
     static func analyze(_ text: String) -> ContentDetectionResult {
         let prefix = text.prefix(2_049)
         guard prefix.count <= 2_048 else { return .empty }
@@ -101,7 +107,7 @@ struct ContentDetector {
             url: detectURL(in: trimmed),
             filePath: detectFilePath(in: trimmed)
         )
-        analysisCache.setObject(ContentDetectionBox(result), forKey: cacheKey)
+        analysisCache.setObject(ContentDetectionBox(result), forKey: cacheKey, cost: trimmed.utf8.count * 2)
         return result
     }
     

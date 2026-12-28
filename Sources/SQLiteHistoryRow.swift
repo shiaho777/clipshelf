@@ -52,7 +52,7 @@ extension SQLiteHistoryStore {
             imageHash: imageHash, imageFileName: imageFileName, ocrText: ocrText,
             sourceBundleID: sourceBundleID, sourceAppName: sourceAppName,
             isSensitive: isSensitive, expiresAt: expiresAt,
-            isScreenshot: isScreenshot
+            isScreenshot: isScreenshot, compactText: knownID == nil
         )
     }
 

@@ -15,9 +15,18 @@ protocol PasteAdapter {
 
 enum PasteAdapterUtils {
     static func looksLikeCode(_ text: String) -> Bool {
-        let lines = text.components(separatedBy: .newlines)
-            .filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
-        guard lines.count >= 2 else { return false }
+        var nonemptyLines = 0
+        var inLine = false
+        for scalar in text.unicodeScalars {
+            if CharacterSet.newlines.contains(scalar) {
+                inLine = false
+            } else if !inLine && !CharacterSet.whitespaces.contains(scalar) {
+                nonemptyLines += 1
+                if nonemptyLines == 2 { break }
+                inLine = true
+            }
+        }
+        guard nonemptyLines == 2 else { return false }
 
         if isLikelyJSON(text) { return false }
 

@@ -256,14 +256,16 @@ struct MenuBarView: View {
             },
             filePaths: rowFilePaths
         )
-        .id(item.id)
     }
 
     @ViewBuilder
     private func historyList() -> some View {
         LazyVStack(spacing: 2) {
             ForEach(Array(filteredItems.enumerated()), id: \.element.id) { index, item in
-                historyRow(index: index, item: item)
+                HistoryRowSlot {
+                    historyRow(index: index, item: item)
+                }
+                .id(item.id)
             }
             if search.page.hasMore {
                 Button(action: loadMoreItems) {
@@ -520,6 +522,7 @@ struct MenuBarView: View {
                 }
             }
             .onAppear { scrollProxy = proxy }
+            .onDisappear { scrollProxy = nil }
             }
             .frame(minHeight: 100, maxHeight: 350)
             .background(KeyboardShortcutHandler(
@@ -742,3 +745,28 @@ struct MenuBarView: View {
     }
 }
 
+
+private struct HistoryRowSlot<Content: View>: View {
+    @ViewBuilder var content: () -> Content
+    @State private var height: CGFloat = 0
+    @State private var offscreen = false
+
+    var body: some View {
+        ZStack {
+            if offscreen && height > 0 {
+                Color.clear.frame(height: height)
+            } else {
+                content()
+                    .background {
+                        GeometryReader { layout in
+                            Color.clear
+                                .onAppear { height = layout.size.height }
+                                .onChange(of: layout.size.height) { height = $0 }
+                        }
+                    }
+            }
+        }
+        .onAppear { offscreen = false }
+        .onDisappear { offscreen = true }
+    }
+}

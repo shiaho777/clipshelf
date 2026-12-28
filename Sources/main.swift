@@ -397,6 +397,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         panel.contentView = nil
         self.panel = nil
         ImageCache.shared.clearAll()
+        ClipboardItem.clearFilePathCache()
+        ClipboardItemRow.clearCaches()
+        ContentDetector.clearCaches()
+        clipboardManager.releaseUnusedMemory()
     }
 
     private func pasteFromPanel(_ item: ClipboardItem, asPlainText: Bool) -> Bool {
