@@ -1,6 +1,5 @@
 import AppKit
 import SwiftUI
-import Carbon.HIToolbox
 
 @MainActor
 class QuickPastePanel: ObservableObject {
@@ -16,7 +15,7 @@ class QuickPastePanel: ObservableObject {
 
     func show(clipboardManager: ClipboardManager, target: NSRunningApplication?, at cursorLocation: NSPoint? = nil) {
         guard !isVisible else { return }
-        let location = cursorLocation ?? CursorLocator.shared.cursorLocation() ?? defaultLocation()
+        let location = cursorLocation ?? NSEvent.mouseLocation
         self.clipboardManager = clipboardManager
         self.targetApp = target
 
@@ -26,8 +25,8 @@ class QuickPastePanel: ObservableObject {
 
         let view = QuickPasteView(clipboardManager: clipboardManager) { [weak self] in
             self?.hide()
-        } onPaste: { [weak self] item, plain in
-            self?.pasteAndClose(item: item, asPlainText: plain)
+        } onCopy: { [weak self] item, plain in
+            self?.copyAndClose(item: item, asPlainText: plain)
         }
         let hostingView = NSHostingView(rootView: view)
         hostingView.sizingOptions = []
@@ -109,14 +108,14 @@ class QuickPastePanel: ObservableObject {
         }
     }
 
-    private func pasteAndClose(item: ClipboardItem, asPlainText: Bool) {
+    private func copyAndClose(item: ClipboardItem, asPlainText: Bool) {
         guard let cm = clipboardManager, let panel else { return }
         let target = targetApp
         let copyAndFinish: () -> Void = { [weak self] in
             guard let self, self.isVisible, self.panel === panel else { return }
-            cm.pasteCoordinator.paste(item, to: target, asPlainText: asPlainText, beforeSending: {
-                self.hide(restoreFocus: false)
-            })
+            if cm.copyToClipboard(item, asPlainText: asPlainText, formattingFor: target?.bundleIdentifier) {
+                self.hide()
+            }
         }
         if item.isSensitive {
             Task { @MainActor in
@@ -135,11 +134,6 @@ class QuickPastePanel: ObservableObject {
         }
     }
 
-    private func defaultLocation() -> NSPoint {
-        let screen = NSScreen.main?.frame ?? .zero
-        return NSPoint(x: screen.midX - 160, y: screen.midY - 120)
-    }
-
     private func clampToScreen(location: NSPoint, panelSize: NSSize) -> NSPoint {
         let containing = NSScreen.screens.first { $0.frame.contains(location) }
         let screenFrame = (containing ?? NSScreen.main)?.visibleFrame ?? .zero
@@ -150,45 +144,10 @@ class QuickPastePanel: ObservableObject {
     }
 }
 
-final class CursorLocator {
-    static let shared = CursorLocator()
-
-    func cursorLocation() -> NSPoint? {
-        if let caret = axCaretLocation() { return caret }
-        return NSEvent.mouseLocation
-    }
-
-    private func axCaretLocation() -> NSPoint? {
-        let systemWideElement = AXUIElementCreateSystemWide()
-        var focusedElement: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(systemWideElement, kAXFocusedUIElementAttribute as CFString, &focusedElement) == .success,
-              let elementRef = focusedElement else { return nil }
-        let element = elementRef as! AXUIElement
-
-        var rangeValue: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, &rangeValue) == .success,
-              let rangeVal = rangeValue else { return nil }
-
-        let axValue = rangeVal as! AXValue
-        var range = CFRange()
-        guard AXValueGetValue(axValue, .cfRange, &range) else { return nil }
-
-        var boundsRef: CFTypeRef?
-        let rangeParam = AXValueCreate(.cfRange, &range)
-        guard let rangeParam,
-              AXUIElementCopyParameterizedAttributeValue(element, kAXBoundsForRangeParameterizedAttribute as CFString, rangeParam, &boundsRef) == .success,
-              let bounds = boundsRef else { return nil }
-
-        var rect = CGRect.zero
-        guard AXValueGetValue(bounds as! AXValue, .cgRect, &rect) else { return nil }
-        return NSPoint(x: rect.minX, y: rect.maxY)
-    }
-}
-
 struct QuickPasteView: View {
     @ObservedObject var clipboardManager: ClipboardManager
     let onDismiss: () -> Void
-    let onPaste: (ClipboardItem, Bool) -> Void
+    let onCopy: (ClipboardItem, Bool) -> Void
     @State private var hoveredIndex: Int?
     @State private var scrollProxy: ScrollViewProxy?
     @State private var searchText = ""
@@ -245,11 +204,11 @@ struct QuickPasteView: View {
         .background(DesignSystem.panel)
         .ignoresSafeArea(.container, edges: .top)
         .background(KeyboardShortcutHandler(
-            onNumberPressed: { num in selectAndPaste(at: num) },
+            onNumberPressed: { num in selectAndCopy(at: num) },
             onArrowPressed: { dir in moveHover(dir) },
             onEnterPressed: { plain in
                 if let idx = hoveredIndex, idx < displayItems.count {
-                    onPaste(displayItems[idx], plain)
+                    onCopy(displayItems[idx], plain)
                 }
             },
             onEscPressed: {
@@ -368,20 +327,12 @@ struct QuickPasteView: View {
             else if hoveredIndex == index { hoveredIndex = nil }
         }
         .onTapGesture {
-            onPaste(item, false)
+            onCopy(item, false)
         }
         .contextMenu {
-            Button(LanguageManager.shared.l("action.copy")) {
-                if item.isSensitive {
-                    Task { @MainActor in
-                        guard (try? await BiometricAuthService.shared.authenticateForSession(
-                            reason: LanguageManager.shared.l("biometric.unlockSensitive")
-                        )) != nil else { return }
-                        _ = clipboardManager.copyToClipboard(item)
-                    }
-                } else {
-                    _ = clipboardManager.copyToClipboard(item)
-                }
+            Button(LanguageManager.shared.l("action.copy")) { onCopy(item, false) }
+            if item.type != .image {
+                Button(LanguageManager.shared.l("action.copyPlain")) { onCopy(item, true) }
             }
         }
     }
@@ -399,8 +350,8 @@ struct QuickPasteView: View {
         scrollProxy?.scrollTo(displayItems[newIndex].id)
     }
 
-    private func selectAndPaste(at num: Int) {
+    private func selectAndCopy(at num: Int) {
         guard num > 0 && num <= displayItems.count else { return }
-        onPaste(displayItems[num - 1], false)
+        onCopy(displayItems[num - 1], false)
     }
 }

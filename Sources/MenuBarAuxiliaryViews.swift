@@ -91,7 +91,7 @@ struct PreviewSheet: View {
     let item: ClipboardItem
     var image: NSImage? = nil
     var imageURL: URL? = nil
-    var onPaste: ((ClipboardItem) -> Void)? = nil
+    let onCopy: (ClipboardItem) -> Bool
     @Environment(\.popupWindowDismiss) private var dismissPopup
     @ObservedObject var lang = LanguageManager.shared
 
@@ -178,40 +178,9 @@ struct PreviewSheet: View {
                 }
                 Spacer(minLength: 0)
                 Button {
-                    let pb = NSPasteboard.general
-                    pb.clearContents()
-                    switch item.type {
-                    case .image:
-                        if let img = image {
-                            pb.writeObjects([img])
-                        }
-                    case .fileURL:
-                        let urls = item.filePaths.compactMap { URL(fileURLWithPath: $0) as NSURL }
-                        if !urls.isEmpty {
-                            pb.writeObjects(urls)
-                        } else {
-                            pb.setString(item.content, forType: .string)
-                        }
-                    case .richText:
-                        if let rtf = item.rtfData {
-                            pb.setData(rtf, forType: .rtf)
-                        }
-                        pb.setString(item.content, forType: .string)
-                    default:
-                        pb.setString(item.content, forType: .string)
-                    }
-                    dismissPopup()
+                    if onCopy(item) { dismissPopup() }
                 } label: {
                     Label(lang.l("action.copy"), systemImage: "doc.on.doc")
-                        .font(.system(size: DesignSystem.FontSize.secondary, weight: .medium))
-                }
-                .buttonStyle(.bordered)
-
-                Button {
-                    onPaste?(item)
-                    dismissPopup()
-                } label: {
-                    Label(lang.l("action.paste"), systemImage: "arrow.right.doc.on.clipboard")
                         .font(.system(size: DesignSystem.FontSize.secondary, weight: .medium))
                 }
                 .buttonStyle(.borderedProminent)
@@ -366,7 +335,7 @@ struct CodeHighlightNSView: NSViewRepresentable {
 struct EditSheet: View {
     let item: ClipboardItem
     @ObservedObject var clipboardManager: ClipboardManager
-    let onSaveAndPaste: (ClipboardItem) -> Bool
+    let onSaveAndCopy: (ClipboardItem) -> Bool
     @Environment(\.popupWindowDismiss) private var dismissPopup
     @ObservedObject var lang = LanguageManager.shared
     @State private var editedContent: String = ""
@@ -387,9 +356,9 @@ struct EditSheet: View {
                 Button(lang.l("button.cancel")) { dismissPopup() }
                     .keyboardShortcut(.cancelAction)
                 Spacer()
-                Button(lang.l("edit.saveAndPaste")) {
+                Button(lang.l("edit.saveAndCopy")) {
                     guard let edited = clipboardManager.updateItemContent(item, newContent: editedContent) else { return }
-                    if onSaveAndPaste(edited) { dismissPopup() }
+                    if onSaveAndCopy(edited) { dismissPopup() }
                 }
                 .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.defaultAction)

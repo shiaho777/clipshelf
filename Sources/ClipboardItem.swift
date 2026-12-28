@@ -216,13 +216,6 @@ struct ClipboardItem: Identifiable, Codable, Equatable {
         }
     }
 
-    func materializingRichText() -> ClipboardItem {
-        guard hasDeferredRichText, let data = rtfData else { return self }
-        var item = self
-        item.rtfData = data
-        return item
-    }
-
     func hashRichText(into hasher: inout Hasher) {
         guard let richText else {
             hasher.combine(-1)

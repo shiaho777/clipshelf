@@ -85,8 +85,8 @@ struct DeleteClipboardItemIntent: AppIntent {
 
 @available(macOS 13.0, *)
 struct PasteItemByIndexIntent: AppIntent {
-    static var title: LocalizedStringResource = "Paste Clipboard Item by Index"
-    static var description = IntentDescription("Copy the Nth item (1-indexed) to the clipboard and optionally trigger paste")
+    static var title: LocalizedStringResource = "Copy Clipboard Item by Index"
+    static var description = IntentDescription("Copy the Nth item (1-indexed) to the clipboard")
 
     @Parameter(title: "Index", default: 1)
     var index: Int
@@ -100,7 +100,7 @@ struct PasteItemByIndexIntent: AppIntent {
         let idx = index - 1
         guard let item = delegate.clipboardManager.item(at: idx) else { return .result(value: "") }
         guard !item.isSensitive else { return .result(value: "") }
-        guard delegate.pasteFromShortcut(item, asPlainText: asPlainText) else { return .result(value: "") }
+        guard delegate.clipboardManager.copyToClipboard(item, asPlainText: asPlainText) else { return .result(value: "") }
         return .result(value: item.content)
     }
 }

@@ -68,8 +68,7 @@
 "preview.openExternally" = "用默认应用打开";
 
 "action.copy" = "复制";
-"action.paste" = "粘贴";
-"action.pastePlain" = "粘贴为纯文本";
+"action.copyPlain" = "复制为纯文本";
 "action.openURL" = "打开链接";
 "action.openFinder" = "在访达中显示";
 "action.preview" = "预览";
@@ -96,7 +95,7 @@
 
 "multiselect.title" = "多选";
 "multiselect.count" = "已选择 %d 条";
-"multiselect.merge" = "合并粘贴";
+"multiselect.merge" = "合并复制";
 
 "settings.export" = "导出备份";
 "settings.import" = "导入备份";
@@ -131,15 +130,13 @@
 "rule.Detect Sensitive Content" = "检测敏感内容";
 "rule.Trim Trailing Whitespace" = "去除行尾空白";
 
-"settings.smartPaste" = "按应用适配粘贴";
-"settings.smartPaste.description" = "粘贴到特定应用时自动适配格式";
+"settings.smartPaste" = "按应用调整复制格式";
+"settings.smartPaste.description" = "根据打开面板前使用的应用调整复制格式";
 
 "action.edit" = "编辑";
 "edit.title" = "编辑";
-"edit.saveAndPaste" = "保存并粘贴";
+"edit.saveAndCopy" = "保存并复制";
 
-"multiselect.queue" = "队列粘贴";
-"hotkey.queue" = "队列粘贴快捷键";
 
 "rules.action.customScript" = "自定义脚本";
 "rules.script.formatJSON" = "格式化 JSON";
@@ -151,13 +148,9 @@
 "onboarding.step2.title" = "即时搜索";
 "onboarding.step2.desc" = "输入关键词模糊搜索历史记录，支持 app: 和 type: 前缀进行高级过滤。";
 "onboarding.step3.title" = "键盘优先";
-"onboarding.step3.desc" = "方向键导航，Tab 切换筛选，空格预览，回车粘贴。";
-"onboarding.step4.title" = "授予辅助功能权限";
-"onboarding.step4.desc" = "ClipShelf 需要辅助功能权限才能向其他应用粘贴。如果错过了系统弹窗，请到 系统设置 → 隐私与安全性 → 辅助功能 中开启。";
+"onboarding.step3.desc" = "方向键选择，Tab 切换筛选，空格预览。回车复制后，按 ⌘V 粘贴。";
 "onboarding.next" = "下一步";
 "onboarding.done" = "开始使用";
-"permission.banner.message" = "辅助功能权限未开启，自动粘贴不可用。";
-"permission.banner.openSettings" = "打开设置";
 
 "list.loadMore" = "还有 %d 条";
 "list.loadMorePage" = "加载更多";
@@ -197,26 +190,13 @@
 "about.contributing" = "贡献指南";
 "about.reportBug" = "反馈问题";
 
-"queue.title" = "粘贴队列";
-"queue.clear" = "清空队列";
-"queue.remaining" = "还剩 %d 条";
-"queue.testRules" = "测试规则";
-"queue.stackMode" = "栈模式";
-"queue.stackMode.help" = "栈模式：自动将每次复制的内容入队，依次粘贴";
-"queue.stackModeClearConfirm" = "栈模式中还有待粘贴的内容，确定清空并退出？";
-"queue.clearAndExit" = "清空并退出";
 "preview.imageFailed" = "图片无法加载";
 
-"quickpaste.title" = "快速粘贴";
-"quickpaste.hint" = "⌘1–9 粘贴 · ↑↓ 选择 · 回车确认 · Esc 关闭";
-"hotkey.quickPaste" = "快速粘贴快捷键";
+"quickpaste.title" = "快速复制";
+"quickpaste.hint" = "⌘1–9 复制 · ↑↓ 选择 · 回车复制 · Esc 关闭";
+"hotkey.quickPaste" = "快速复制快捷键";
 
-"paste.failed.noTarget" = "没有可粘贴的目标应用。请切换到目标应用后重试。";
-"paste.failed.changed" = "切换应用时剪贴板内容发生了变化，已取消本次粘贴。";
-"paste.failed.secureInput" = "当前是密码输入场景，自动粘贴被系统拦截。内容已复制，请手动按 ⌘V。";
-"paste.failed.activation" = "目标应用未能及时切到前台。内容已复制，请手动按 ⌘V。";
-"paste.failed.keystroke" = "无法模拟按键。请检查辅助功能权限后手动按 ⌘V。";
-"paste.failed.copy" = "写入剪贴板失败，请重试。";
+"copy.failed" = "写入剪贴板失败，请重试。";
 "biometric.failed" = "认证失败或已取消，内容保持锁定。";
 "hotkey.conflict" = "快捷键 %@ 已被其他应用占用，请在设置中更换。";
 "storage.sensitiveNotSaved" = "敏感内容加密失败，未保存到历史。请解锁 Mac 后重试。";

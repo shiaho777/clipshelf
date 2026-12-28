@@ -116,7 +116,7 @@ final class HistorySearchCoverageTests: XCTestCase {
     }
 
     @MainActor
-    func testPanelDefersColdRichTextAndQueueOutlivesTheReadSnapshot() async throws {
+    func testPanelDefersColdRichTextAndCopiesAndDragsOutliveTheReadSnapshot() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let board = NSPasteboard(name: .init("ClipShelf.Panel.\(UUID())"))
         defer {
@@ -124,7 +124,6 @@ final class HistorySearchCoverageTests: XCTestCase {
             try? FileManager.default.removeItem(at: directory)
         }
         let store = SQLiteHistoryStore(storageDirectory: directory)
-        let queue = PasteQueue()
         let bytes = Data((0..<65536).map { UInt8(truncatingIfNeeded: $0) })
         let rows = (0..<23).map { ClipboardItem(content: "formatted \($0)", rtfData: bytes, type: .richText) }
         try store.saveItems(rows)
@@ -144,9 +143,12 @@ final class HistorySearchCoverageTests: XCTestCase {
             XCTAssertEqual(page.items.first?.rtfData, bytes)
             XCTAssertEqual(try store.loadItem(id: edited.id)?.rtfData, edited.rtfData)
             XCTAssertNil(try store.loadItem(id: selected.id))
-            queue.enqueue(selected)
-            queue.enqueue([page.items[0], page.items[2]])
-            XCTAssertTrue(queue.pendingItems.allSatisfy { !$0.hasDeferredRichText })
+            let result = ClipboardPasteboardWriter.write(
+                item: selected, to: board, asPlainText: false, smartPasteEnabled: false,
+                targetBundleID: nil, imagePayload: nil
+            )
+            XCTAssertTrue(result.didWrite)
+            XCTAssertEqual(board.string(forType: .string), selected.content)
             provider = ClipboardItemDrag(
                 item: selected, image: nil, imageURL: nil, filePaths: [], isUnlocked: true, onReorder: nil
             ).makeProvider()
@@ -163,16 +165,7 @@ final class HistorySearchCoverageTests: XCTestCase {
             }
         }
         XCTAssertEqual(dragged, bytes)
-        for _ in 0..<3 {
-            let item = try XCTUnwrap(queue.dequeueNext())
-            let result = ClipboardPasteboardWriter.write(
-                item: item, to: board, autoPaste: false, asPlainText: false, smartPasteEnabled: false,
-                targetBundleID: nil, imagePayload: nil
-            )
-            XCTAssertTrue(result.didWrite)
-            XCTAssertEqual(board.data(forType: .rtf), bytes)
-            XCTAssertEqual(board.string(forType: .string), item.content)
-        }
+        XCTAssertEqual(board.data(forType: .rtf), bytes)
     }
 
     func testPanelProjectionDoesNotChangeGeneralSearchOrHotPayloads() throws {

@@ -29,10 +29,6 @@
     <true/>
     <key>NSPrincipalClass</key>
     <string>NSApplication</string>
-    <key>NSAppleEventsUsageDescription</key>
-    <string>ClipShelf needs this permission to paste content into other apps.</string>
-    <key>NSAccessibilityUsageDescription</key>
-    <string>ClipShelf needs Accessibility access to simulate the paste shortcut.</string>
     <key>CFBundleURLTypes</key>
     <array>
         <dict>

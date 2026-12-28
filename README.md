@@ -6,7 +6,7 @@
 
 <p align="center">
   macOS menu bar clipboard history.<br>
-  Rules on copy · app-aware paste · local search
+  Rules on copy · local search · app-aware formatting
 </p>
 
 <p align="center">
@@ -30,7 +30,7 @@
     <td align="center" width="33%">
       <img src="assets/screenshot-settings-general.png" alt="Settings General" />
       <br />
-      <sub><b>Settings · General</b> — hotkeys, history, paste</sub>
+      <sub><b>Settings · General</b> — shortcut, history limit, auto-cleanup</sub>
     </td>
   </tr>
   <tr>
@@ -55,7 +55,7 @@
 
 ## What it does
 
-ClipShelf keeps a searchable history of what you copy, and applies optional rules before items are stored. When you paste from history, it can adjust formatting for the app you are pasting into.
+ClipShelf keeps a searchable history of what you copy, and applies optional rules before items are stored. Selecting a history entry copies it and returns you to the previous app.
 
 It is a local utility. No account is required. History stays on this Mac.
 
@@ -72,9 +72,11 @@ It is a local utility. No account is required. History stays on this Mac.
 - Flag sensitive content (cards, API keys, private keys) with optional expiry
 - Custom rules: regex, source app, content type, or sandboxed JavaScript
 
-### App-aware paste
-- Adjusts format for common targets (editors, terminals, notes, messaging, email)
-- Optional paste queue for sequential pastes
+### Copy from history
+- Click an entry or select it and press Return to copy. Enable **App-aware Copy** in **Settings → General** to adapt the format for the app you used before opening the panel. For example, copying a URL from the panel while using Obsidian produces a Markdown link.
+- Turn this setting off to copy the saved content with its original rich text formatting.
+- Press `⌘⌥V` to open Quick Copy near the pointer.
+- For plain text, Option-click the entry or choose **Copy as Plain Text** from its context menu.
 
 ### Other
 - Menu bar app with global hotkey (`⌘⇧V` by default)
@@ -103,8 +105,8 @@ Then open it again. Requires macOS 13+.
 
 1. Launch ClipShelf — it appears in the menu bar
 2. Copy as usual — items are stored in history
-3. Press `⌘⇧V` to open the panel, search, and paste
-4. Grant Accessibility when prompted (needed to simulate paste)
+3. Press `⌘⇧V` to open the panel, then click a result or select it and press Return to copy.
+4. Press `⌘V` in the destination app to paste.
 
 ## Privacy
 
@@ -133,7 +135,7 @@ Sources/
 ├── ClipboardManager.swift        # History facade / coordination
 ├── ClipboardMonitor.swift        # Pasteboard polling
 ├── ClipboardRuleEngine.swift     # Rules on capture
-├── PasteAdapter.swift            # App-aware paste adapters
+├── ClipboardPasteboardWriter.swift # Copy saved items to the clipboard
 ├── SQLiteHistoryStore.swift      # Persistence + FTS
 ├── MenuBarView.swift             # Main UI
 └── ...

@@ -378,9 +378,8 @@ class ClipboardManager: ObservableObject {
     }
 
     private func configureCapturePipeline() {
-        let dispatcher = ClipboardCaptureDispatcher(manager: self)
-        ingestPipeline = ClipboardIngestPipeline(ruleEngine: ruleEngine) { content, sensitive, expiry, pin in
-            dispatcher.dispatch(content, isSensitive: sensitive, expiresAt: expiry, autoPin: pin)
+        ingestPipeline = ClipboardIngestPipeline(ruleEngine: ruleEngine) { [weak self] content, sensitive, expiry, pin in
+            self?.storeCapture(content, isSensitive: sensitive, expiresAt: expiry, autoPin: pin)
         }
     }
 
@@ -610,11 +609,11 @@ class ClipboardManager: ObservableObject {
         return insertNewHistoryItem(newItem, duplicateIDs: duplicateIDs, enqueueOCR: true)
     }
 
-    func prepareAndAddImageItem(imageData: Data, sourceBundleID: String? = nil, sourceAppName: String? = nil, fileExtension: String? = nil, isScreenshot: Bool = false, isSensitive: Bool = false, expiresAt: Date? = nil, autoPin: Bool = false, completion: ((ClipboardItem) -> Void)? = nil) {
+    func prepareAndAddImageItem(imageData: Data, sourceBundleID: String? = nil, sourceAppName: String? = nil, fileExtension: String? = nil, isScreenshot: Bool = false, isSensitive: Bool = false, expiresAt: Date? = nil, autoPin: Bool = false) {
         Task { [weak self] in
             guard let self else { return }
             let prepared = await self.imageManager.prepareImageFile(imageData, fileExtension: fileExtension)
-            let item = self.insertPreparedImage(
+            self.insertPreparedImage(
                 prepared,
                 sourceBundleID: sourceBundleID,
                 sourceAppName: sourceAppName,
@@ -623,7 +622,6 @@ class ClipboardManager: ObservableObject {
                 expiresAt: expiresAt,
                 autoPin: autoPin
             )
-            completion?(item)
         }
     }
 
@@ -659,8 +657,12 @@ class ClipboardManager: ObservableObject {
     }
 
     @discardableResult
-    func copyToClipboard(_ item: ClipboardItem) -> Bool {
-        pasteCoordinator.copy(item)
+    func copyToClipboard(_ item: ClipboardItem, asPlainText: Bool = false, formattingFor bundleID: String? = nil) -> Bool {
+        guard pasteCoordinator.copy(item, asPlainText: asPlainText, formattingFor: bundleID) else {
+            UserNotifier.shared.show(LanguageManager.shared.l("copy.failed"), kind: .warning)
+            return false
+        }
+        return true
     }
 
     func deleteItem(_ item: ClipboardItem) {

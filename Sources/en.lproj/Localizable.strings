@@ -68,8 +68,7 @@
 "preview.openExternally" = "Open with Default App";
 
 "action.copy" = "Copy";
-"action.paste" = "Paste";
-"action.pastePlain" = "Paste as Plain Text";
+"action.copyPlain" = "Copy as Plain Text";
 "action.openURL" = "Open Link";
 "action.openFinder" = "Show in Finder";
 "action.preview" = "Preview";
@@ -96,7 +95,7 @@
 
 "multiselect.title" = "Multi-select";
 "multiselect.count" = "%d selected";
-"multiselect.merge" = "Merge & Paste";
+"multiselect.merge" = "Merge & Copy";
 
 "settings.export" = "Export Backup";
 "settings.import" = "Import Backup";
@@ -131,15 +130,13 @@
 "rule.Detect Sensitive Content" = "Detect Sensitive Content";
 "rule.Trim Trailing Whitespace" = "Trim Trailing Whitespace";
 
-"settings.smartPaste" = "App-aware Paste";
-"settings.smartPaste.description" = "Auto-format when pasting to specific apps";
+"settings.smartPaste" = "App-aware Copy";
+"settings.smartPaste.description" = "Format copies for the app you were using before opening the panel";
 
 "action.edit" = "Edit";
 "edit.title" = "Edit";
-"edit.saveAndPaste" = "Save & Paste";
+"edit.saveAndCopy" = "Save & Copy";
 
-"multiselect.queue" = "Queue Paste";
-"hotkey.queue" = "Queue Paste Shortcut";
 
 "rules.action.customScript" = "Custom Script";
 "rules.script.formatJSON" = "Format JSON";
@@ -151,13 +148,9 @@
 "onboarding.step2.title" = "Instant Search";
 "onboarding.step2.desc" = "Type to fuzzy-search your history. Use app: or type: prefixes for advanced filtering.";
 "onboarding.step3.title" = "Keyboard First";
-"onboarding.step3.desc" = "Arrows to navigate, Tab to cycle filters, Space to preview, Enter to paste.";
-"onboarding.step4.title" = "Grant Accessibility";
-"onboarding.step4.desc" = "ClipShelf needs Accessibility permission to paste into other apps. If you skipped the system prompt, enable it in System Settings → Privacy & Security → Accessibility.";
+"onboarding.step3.desc" = "Use arrows to navigate, Tab to filter and Space to preview. Press Return to copy, then ⌘V to paste.";
 "onboarding.next" = "Next";
 "onboarding.done" = "Get Started";
-"permission.banner.message" = "Accessibility permission is off — auto-paste won't work.";
-"permission.banner.openSettings" = "Open Settings";
 
 "list.loadMore" = "%d more";
 "list.loadMorePage" = "Load more";
@@ -197,26 +190,13 @@
 "about.contributing" = "Contributing";
 "about.reportBug" = "Report a Bug";
 
-"queue.title" = "Paste Queue";
-"queue.clear" = "Clear Queue";
-"queue.remaining" = "%d pending";
-"queue.testRules" = "Test Rules";
-"queue.stackMode" = "Stack";
-"queue.stackMode.help" = "Stack Mode: auto-enqueue every copy for sequential paste";
-"queue.stackModeClearConfirm" = "Stack Mode has pending items. Clear and exit?";
-"queue.clearAndExit" = "Clear & Exit";
 "preview.imageFailed" = "Image could not be loaded";
 
-"quickpaste.title" = "Quick Paste";
-"quickpaste.hint" = "⌘1–9 paste · ↑↓ navigate · ↵ select · Esc close";
-"hotkey.quickPaste" = "Quick Paste Shortcut";
+"quickpaste.title" = "Quick Copy";
+"quickpaste.hint" = "⌘1–9 copy · ↑↓ navigate · ↵ copy · Esc close";
+"hotkey.quickPaste" = "Quick Copy Shortcut";
 
-"paste.failed.noTarget" = "No target app is available. Switch to the destination app and try again.";
-"paste.failed.changed" = "The clipboard changed while switching apps. Paste cancelled.";
-"paste.failed.secureInput" = "A password field is active, so auto-paste is blocked. Content is copied — press ⌘V manually.";
-"paste.failed.activation" = "The target app did not come to the front in time. Content is copied — press ⌘V manually.";
-"paste.failed.keystroke" = "Cannot simulate keystrokes. Check Accessibility permission, then press ⌘V manually.";
-"paste.failed.copy" = "Could not write this item to the clipboard. Try again.";
+"copy.failed" = "Could not write this item to the clipboard. Try again.";
 "biometric.failed" = "Authentication failed or was cancelled. The item stays locked.";
 "hotkey.conflict" = "Shortcut %@ is taken by another app. Change it in Settings.";
 "storage.sensitiveNotSaved" = "A sensitive item could not be encrypted and was NOT saved. Unlock your Mac and try again.";

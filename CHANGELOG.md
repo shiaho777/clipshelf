@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.4.2] - 2026-12-29
+
+### Changed
+- Selecting an entry now copies it and returns to the previous app. Press ⌘V there to paste. ClipShelf no longer simulates keystrokes, reads another app’s insertion point or asks for Accessibility access.
+- Stack Mode, the paste queue, their controls and the queue shortcut are removed. Multi-select still supports merging and copying. Preview, editing and the Shortcuts action now copy to the clipboard.
+- Quick Paste becomes Quick Copy and opens near the mouse pointer with ⌘⌥V. App-aware formatting and the explicit plain text option remain available.
+
 ## [1.4.1] - 2026-12-29
 
 ### Added

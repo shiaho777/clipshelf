@@ -19,7 +19,6 @@ struct HotKeyConfig: Codable, Equatable {
     var modifiers: UInt32
     
     static let defaultMain = HotKeyConfig(keyCode: 9, modifiers: UInt32(cmdKey | shiftKey))
-    static let defaultQueue = HotKeyConfig(keyCode: 0x0B, modifiers: UInt32(cmdKey | shiftKey))
     static let defaultQuickPaste = HotKeyConfig(keyCode: 9, modifiers: UInt32(cmdKey | optionKey))
     
     var displayString: String {
@@ -52,8 +51,6 @@ class HotKeyManager: ObservableObject {
     static let shared = HotKeyManager()
     static let mainHotKeySignature = OSType("CBMG".fourCharCodeValue)
     static let mainHotKeyID: UInt32 = 1
-    static let queueHotKeySignature = OSType("CBMQ".fourCharCodeValue)
-    static let queueHotKeyID: UInt32 = 2
     static let quickPasteHotKeySignature = OSType("CBQP".fourCharCodeValue)
     static let quickPasteHotKeyID: UInt32 = 3
     
@@ -62,16 +59,6 @@ class HotKeyManager: ObservableObject {
             guard oldValue != mainHotKey, !isRestoringFromStore else { return }
             if !reregisterMainHotKey() {
                 mainHotKey = oldValue
-                return
-            }
-            saveConfig()
-        }
-    }
-    @Published var queueHotKey: HotKeyConfig = .defaultQueue {
-        didSet {
-            guard oldValue != queueHotKey, !isRestoringFromStore else { return }
-            if !reregisterQueueHotKey() {
-                queueHotKey = oldValue
                 return
             }
             saveConfig()
@@ -88,15 +75,12 @@ class HotKeyManager: ObservableObject {
         }
     }
     @Published private(set) var isMainHotKeyRegistered = true
-    @Published private(set) var isQueueHotKeyRegistered = true
     @Published private(set) var isQuickPasteHotKeyRegistered = true
     
     private var mainHotKeyRef: EventHotKeyRef?
-    private var queueHotKeyRef: EventHotKeyRef?
     private var quickPasteHotKeyRef: EventHotKeyRef?
     private var isRestoringFromStore = false
     var onMainHotKey: (() -> Void)?
-    var onQueueHotKey: (() -> Void)?
     var onQuickPasteHotKey: (() -> Void)?
     var onRegistrationConflict: ((String) -> Void)?
     private let hotKeyStore: HotKeyStore
@@ -119,9 +103,6 @@ class HotKeyManager: ObservableObject {
         do {
             if let config = try hotKeyStore.loadMainHotKey() {
                 mainHotKey = config
-            }
-            if let config = try hotKeyStore.loadQueueHotKey() {
-                queueHotKey = config
             }
             if let config = try hotKeyStore.loadQuickPasteHotKey() {
                 quickPasteHotKey = config
@@ -157,31 +138,6 @@ class HotKeyManager: ObservableObject {
     }
     
     @discardableResult
-    func registerQueueHotKey() -> Bool {
-        var hotKeyID = EventHotKeyID()
-        hotKeyID.signature = Self.queueHotKeySignature
-        hotKeyID.id = Self.queueHotKeyID
-        
-        let status = RegisterEventHotKey(queueHotKey.keyCode, queueHotKey.modifiers, hotKeyID, GetApplicationEventTarget(), 0, &queueHotKeyRef)
-        let success = (status == noErr) && queueHotKeyRef != nil
-        isQueueHotKeyRegistered = success
-        if !success {
-            logger.error("Failed to register queue hotkey (status: \(status, privacy: .public))")
-            onRegistrationConflict?(queueHotKey.displayString)
-        }
-        return success
-    }
-    
-    @discardableResult
-    func reregisterQueueHotKey() -> Bool {
-        if let ref = queueHotKeyRef {
-            UnregisterEventHotKey(ref)
-            queueHotKeyRef = nil
-        }
-        return registerQueueHotKey()
-    }
-
-    @discardableResult
     func registerQuickPasteHotKey() -> Bool {
         var hotKeyID = EventHotKeyID()
         hotKeyID.signature = Self.quickPasteHotKeySignature
@@ -209,7 +165,6 @@ class HotKeyManager: ObservableObject {
     private func saveConfig() {
         do {
             _ = try hotKeyStore.saveMainHotKey(mainHotKey)
-            _ = try hotKeyStore.saveQueueHotKey(queueHotKey)
             _ = try hotKeyStore.saveQuickPasteHotKey(quickPasteHotKey)
         } catch {
             logger.error("Failed to save hotkey config: \(error.localizedDescription)")

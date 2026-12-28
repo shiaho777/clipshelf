@@ -17,7 +17,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var panel: FloatingPanel?
     var clipboardManager: ClipboardManager!
     let hotKeyManager = HotKeyManager.shared
-    var pasteQueue: PasteQueue!
     private var panelTarget: NSRunningApplication?
 #if canImport(Sparkle)
     private let updaterController = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: nil, userDriverDelegate: nil)
@@ -27,7 +26,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let navigation = PanelNavigation()
     private var pendingSettings = false
     private let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "ClipShelf", category: "App")
-    private var queueObserver: Any?
 
     private let minPanelSize = NSSize(width: 300, height: 400)
     private let maxPanelSize = NSSize(width: 600, height: 800)
@@ -52,8 +50,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         clipboardManager = ClipboardManager()
         restoreLaunchAtLoginIfNeeded()
-        pasteQueue = PasteQueue.shared
-        checkAccessibilityPermission()
         
         statusItemController.install(target: self, action: #selector(togglePanel))
         statusItemController.onOpenPanel = { [weak self] in self?.showPanel() }
@@ -68,29 +64,17 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         hotKeyManager.onMainHotKey = { [weak self] in
             self?.togglePanel()
         }
-        hotKeyManager.onQueueHotKey = { [weak self] in
-            self?.pasteNextFromQueue()
-        }
         hotKeyManager.onQuickPasteHotKey = { [weak self] in
             self?.toggleQuickPaste()
         }
         
         registerGlobalHotKey()
 
-        queueObserver = NotificationCenter.default.addObserver(
-            forName: .init("PasteQueueChanged"), object: nil, queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor [weak self] in self?.updateStatusBarBadge() }
-        }
-        pasteQueue.objectWillChange.sink { [weak self] _ in
-            DispatchQueue.main.async { self?.updateStatusBarBadge() }
-        }.store(in: &cancellables)
-
         clipboardManager.$lastSmartPasteDescription
             .compactMap { $0 }
             .receive(on: DispatchQueue.main)
             .sink { [weak self] adapterName in
-                self?.showSmartPasteBadge(adapterName)
+                self?.statusItemController.showSmartPasteBadge(adapterName)
             }
             .store(in: &cancellables)
 
@@ -109,9 +93,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
         }
 
-        UserNotifier.shared.setBadgeRestore { [weak self] in
-            self?.updateStatusBarBadge()
-        }
         hotKeyManager.onRegistrationConflict = { [weak self] displayString in
             guard self != nil else { return }
             UserNotifier.shared.show(
@@ -147,14 +128,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let hostingView = NSHostingView(
             rootView: MenuBarView(
                 clipboardManager: clipboardManager,
-                onPaste: { [weak self] item, plain in
-                    self?.pasteFromPanel(item, asPlainText: plain) ?? false
-                },
-                onQueuePrepared: { [weak self] in
-                    guard let self else { return }
-                    let target = self.panelTarget
-                    self.hidePanel()
-                    target?.activate(options: .activateIgnoringOtherApps)
+                onCopy: { [weak self] item, plain in
+                    self?.copyFromPanel(item, asPlainText: plain) ?? false
                 },
                 navigation: navigation
             )
@@ -197,10 +172,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 DispatchQueue.main.async {
                     appDelegate.hotKeyManager.onMainHotKey?()
                 }
-            } else if hotKeyID.signature == HotKeyManager.queueHotKeySignature {
-                DispatchQueue.main.async {
-                    appDelegate.hotKeyManager.onQueueHotKey?()
-                }
             } else if hotKeyID.signature == HotKeyManager.quickPasteHotKeySignature {
                 DispatchQueue.main.async {
                     appDelegate.hotKeyManager.onQuickPasteHotKey?()
@@ -215,7 +186,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             logger.error("Failed to install global hotkey event handler: \(installStatus, privacy: .public)")
         }
         hotKeyManager.reregisterMainHotKey()
-        hotKeyManager.reregisterQueueHotKey()
         hotKeyManager.reregisterQuickPasteHotKey()
     }
     
@@ -238,7 +208,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         return false
     }
 
-    private func currentPasteTarget() -> NSRunningApplication? {
+    private func previousApplication() -> NSRunningApplication? {
         if let front = NSWorkspace.shared.frontmostApplication,
            front.processIdentifier != ProcessInfo.processInfo.processIdentifier {
             return front
@@ -253,7 +223,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             panel.makeKeyAndOrderFront(nil)
             return
         }
-        panelTarget = currentPasteTarget()
+        panelTarget = previousApplication()
         QuickPastePanel.shared.hide(restoreFocus: false)
         FrontmostAppInfo.shared.bundleID = panelTarget?.bundleIdentifier
         FrontmostAppInfo.shared.appName = panelTarget?.localizedName
@@ -349,75 +319,26 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         clipboardManager.releaseUnusedMemory()
     }
 
-    private func pasteFromPanel(_ item: ClipboardItem, asPlainText: Bool) -> Bool {
-        clipboardManager.pasteCoordinator.paste(
-            item, to: panelTarget, asPlainText: asPlainText, beforeSending: hidePanel
-        )
-    }
-
-    func pasteFromShortcut(_ item: ClipboardItem, asPlainText: Bool) -> Bool {
-        clipboardManager.pasteCoordinator.paste(
-            item, to: currentPasteTarget(), asPlainText: asPlainText, beforeSending: {
-                if panel?.isVisible == true { hidePanel() }
-                QuickPastePanel.shared.hide(restoreFocus: false)
-            }
-        )
-    }
-
-    func pasteNextFromQueue() {
-        clipboardManager.pasteCoordinator.pasteNext(from: pasteQueue, to: currentPasteTarget())
+    private func copyFromPanel(_ item: ClipboardItem, asPlainText: Bool) -> Bool {
+        let previousApp = panelTarget
+        guard clipboardManager.copyToClipboard(
+            item, asPlainText: asPlainText, formattingFor: previousApp?.bundleIdentifier
+        ) else { return false }
+        hidePanel()
+        if NSApp.isActive {
+            previousApp?.activate(options: .activateIgnoringOtherApps)
+        }
+        return true
     }
 
     func toggleQuickPaste() {
         if QuickPastePanel.shared.isVisible {
             QuickPastePanel.shared.hide()
         } else {
-            let target = currentPasteTarget()
+            let target = previousApplication()
             if panel?.isVisible == true { hidePanel() }
             QuickPastePanel.shared.show(clipboardManager: clipboardManager, target: target)
         }
-    }
-
-    private func updateStatusBarBadge() {
-        guard let button = statusItemController.statusItem?.button else { return }
-        guard !statusItemController.isShowingSmartPasteBadge else { return }
-        if pasteQueue.stackMode {
-            button.image = NSImage(
-                systemSymbolName: "square.stack.3d.up.fill",
-                accessibilityDescription: LanguageManager.shared.l("queue.stackMode")
-            )
-            button.title = pasteQueue.remaining > 0 ? "\(pasteQueue.remaining)" : ""
-        } else if pasteQueue.isActive {
-            button.image = NSImage(
-                systemSymbolName: "doc.on.clipboard.fill",
-                accessibilityDescription: LanguageManager.shared.l("status.item.normalDescription")
-            )
-            button.title = "\(pasteQueue.remaining)"
-        } else {
-            button.image = NSImage(
-                systemSymbolName: "doc.on.clipboard",
-                accessibilityDescription: LanguageManager.shared.l("status.item.normalDescription")
-            )
-            button.title = ""
-        }
-    }
-
-    @MainActor
-    private func showSmartPasteBadge(_ adapterName: String) {
-        guard !pasteQueue.isActive else { return }
-        statusItemController.showSmartPasteBadge(adapterName)
-        Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 2_000_000_000)
-            guard let self else { return }
-            self.clipboardManager.lastSmartPasteDescription = nil
-            self.updateStatusBarBadge()
-        }
-    }
-    
-    func checkAccessibilityPermission() {
-        guard !AXIsProcessTrusted() else { return }
-        let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
-        _ = AXIsProcessTrustedWithOptions(options)
     }
 
     private func renderPreviewImages(to directory: String) {

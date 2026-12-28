@@ -28,7 +28,6 @@ struct MenuBarView: View {
     @State private var filterType: FilterType = .all
     @State private var previewItem: ClipboardItem?
     @State private var showClearConfirm = false
-    @State private var showStackModeClearConfirm = false
     @State private var showAddItem = false
     @State private var addedItemID: UUID?
     @State private var editingItem: ClipboardItem?
@@ -45,21 +44,17 @@ struct MenuBarView: View {
     @State private var cachedAppFilters: [FilterType] = []
     @FocusState private var isSearchFocused: Bool
     @Namespace private var filterAnimation
-    let onPaste: (ClipboardItem, Bool) -> Bool
-    let onQueuePrepared: () -> Void
-    @ObservedObject private var pasteQueue = PasteQueue.shared
+    let onCopy: (ClipboardItem, Bool) -> Bool
     @EnvironmentObject private var frontmostApp: FrontmostAppInfo
 
     init(
         clipboardManager: ClipboardManager,
-        onPaste: @escaping (ClipboardItem, Bool) -> Bool = { _, _ in false },
-        onQueuePrepared: @escaping () -> Void = {},
+        onCopy: @escaping (ClipboardItem, Bool) -> Bool = { _, _ in false },
         navigation: PanelNavigation = PanelNavigation()
     ) {
         self.navigation = navigation
         self.clipboardManager = clipboardManager
-        self.onPaste = onPaste
-        self.onQueuePrepared = onQueuePrepared
+        self.onCopy = onCopy
         _search = StateObject(wrappedValue: ClipboardPanelSearch(initialItems: clipboardManager.items))
     }
 
@@ -106,12 +101,12 @@ struct MenuBarView: View {
     
     private func confirmFocused(asPlainText: Bool = false) {
         guard let idx = focusedIndex, idx >= 0, idx < filteredItems.count else { return }
-        pasteItem(filteredItems[idx], asPlainText: asPlainText)
+        copyItem(filteredItems[idx], asPlainText: asPlainText)
     }
 
-    private func pasteItem(_ item: ClipboardItem, asPlainText: Bool = false) {
+    private func copyItem(_ item: ClipboardItem, asPlainText: Bool = false) {
         withItemUnlocked(item) {
-            _ = onPaste(item, asPlainText)
+            _ = onCopy(item, asPlainText)
         }
     }
 
@@ -175,7 +170,7 @@ struct MenuBarView: View {
         }
     }
 
-    private func mergeAndPasteSelected() {
+    private func mergeAndCopySelected() {
         let selectedItems = filteredItems.filter { selectedItemIDs.contains($0.id) }
         guard !selectedItems.isEmpty else { return }
         withSelectionUnlocked(selectedItems) { [self] in
@@ -187,20 +182,9 @@ struct MenuBarView: View {
             let mergedItem = clipboardManager.addTextItem(
                 content: merged, isSensitive: sensitive, expiresAt: selectedItems.compactMap(\.expiresAt).min()
             )
-            guard onPaste(mergedItem, false) else { return }
+            guard onCopy(mergedItem, false) else { return }
             isMultiSelectMode = false
             selectedItemIDs.removeAll()
-        }
-    }
-
-    private func queueSelectedForPaste() {
-        let selectedItems = filteredItems.filter { selectedItemIDs.contains($0.id) }
-        guard !selectedItems.isEmpty else { return }
-        withSelectionUnlocked(selectedItems) { [self] in
-            PasteQueue.shared.enqueue(selectedItems)
-            isMultiSelectMode = false
-            selectedItemIDs.removeAll()
-            onQueuePrepared()
         }
     }
 
@@ -238,7 +222,7 @@ struct MenuBarView: View {
             imageURL: imageURL,
             isFocused: isFocused,
             onCopy: { asPlainText in
-                pasteItem(item, asPlainText: asPlainText)
+                copyItem(item, asPlainText: asPlainText)
             },
             onPin: {
                 withAnimation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.72)) {
@@ -366,7 +350,7 @@ struct MenuBarView: View {
                 Button {
                     navigation.openSettings(tab: 1)
                 } label: {
-                    Label(lang.l("queue.testRules"), systemImage: "wand.and.rays")
+                    Label(lang.l("rules.test.title"), systemImage: "wand.and.rays")
                 }
                 Divider()
                 Button(role: .destructive) { showClearConfirm = true } label: {
@@ -438,88 +422,7 @@ struct MenuBarView: View {
             .padding(.vertical, 6)
 
             Divider().opacity(0.6)
-            AccessibilityPermissionBanner()
             NoticeBanner()
-
-            if pasteQueue.isActive || pasteQueue.stackMode {
-                VStack(spacing: 0) {
-                    HStack {
-                        Image(systemName: pasteQueue.stackMode ? "square.stack.3d.up.fill" : "doc.on.clipboard.fill")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundColor(.accentColor)
-                        Text(lang.l("queue.title"))
-                            .font(.system(size: 11, weight: .semibold))
-                        if pasteQueue.stackMode {
-                            TagBadge(lang.l("queue.stackMode"), color: .accentColor, fontSize: 9)
-                        }
-                        if pasteQueue.remaining > 0 {
-                            Text(lang.l("queue.remaining", pasteQueue.remaining))
-                                .font(.system(size: 10))
-                                .foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        Button {
-                            if pasteQueue.stackMode && pasteQueue.remaining > 0 {
-                                showStackModeClearConfirm = true
-                            } else {
-                                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) {
-                                    pasteQueue.stackMode.toggle()
-                                }
-                            }
-                        } label: {
-                            Image(systemName: pasteQueue.stackMode ? "square.stack.3d.up.fill" : "square.stack.3d.up")
-                                .font(.system(size: 10, weight: .medium))
-                                .foregroundColor(pasteQueue.stackMode ? .accentColor : .secondary.opacity(0.65))
-                        }
-                        .buttonStyle(.plain)
-                        .help(lang.l("queue.stackMode.help"))
-                        if pasteQueue.remaining > 0 {
-                            Button(lang.l("queue.clear")) { pasteQueue.clear() }
-                                .font(.system(size: 10))
-                                .foregroundColor(.red.opacity(0.7))
-                                .buttonStyle(.plain)
-                        }
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 6)
-
-                    ForEach(Array(pasteQueue.pendingItemsPrefix(3).enumerated()), id: \.offset) { idx, item in
-                        HStack(spacing: 6) {
-                            ShelfKey(text: "\(idx + 1)")
-                            Text(item.isSensitive ? lang.l("item.sensitive.title") : item.type == .image ? lang.l("item.image") : item.displayText)
-                                .lineLimit(1)
-                                .font(.system(size: 11))
-                                .foregroundStyle(.secondary)
-                            Spacer(minLength: 4)
-                            Button {
-                                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.15)) {
-                                    pasteQueue.remove(at: idx)
-                                }
-                            } label: {
-                                Image(systemName: "xmark")
-                                    .font(.system(size: 9, weight: .medium))
-                                    .foregroundStyle(.secondary)
-                                    .frame(width: 20, height: 19)
-                            }
-                            .buttonStyle(ShelfButtonStyle())
-                            .accessibilityLabel(lang.l("action.delete"))
-                        }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 3)
-                    }
-                    if pasteQueue.remaining > 3 {
-                        Text(lang.l("list.loadMore", pasteQueue.remaining - 3))
-                            .font(.system(size: 10))
-                            .foregroundStyle(.tertiary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 14)
-                            .padding(.bottom, 4)
-                    }
-                }
-                .background(Color.accentColor.opacity(0.07))
-                .overlay(alignment: .bottom) { Divider().opacity(0.3) }
-                .transition(.opacity.combined(with: .move(edge: .top)))
-            }
 
             ScrollViewReader { proxy in
                 ScrollView {
@@ -613,10 +516,7 @@ struct MenuBarView: View {
                             }
                             .font(.system(size: 11, weight: .medium))
                         }
-                        BottomBarButton(icon: "arrow.triangle.merge", label: lang.l("multiselect.merge")) { mergeAndPasteSelected() }
-                            .font(.system(size: 11, weight: .medium))
-                            .disabled(selectedItemIDs.isEmpty)
-                        BottomBarButton(icon: "text.badge.plus", label: lang.l("multiselect.queue")) { queueSelectedForPaste() }
+                        BottomBarButton(icon: "arrow.triangle.merge", label: lang.l("multiselect.merge")) { mergeAndCopySelected() }
                             .font(.system(size: 11, weight: .medium))
                             .disabled(selectedItemIDs.isEmpty)
                         BottomBarButton(icon: "xmark", label: lang.l("button.cancel")) { toggleMultiSelect() }
@@ -633,16 +533,6 @@ struct MenuBarView: View {
                         .help(lang.l("hotkey.main"))
                     Spacer(minLength: 0)
                     HStack(spacing: 2) {
-                        BottomBarButton(icon: pasteQueue.stackMode ? "square.stack.3d.up.fill" : "square.stack.3d.up", tint: pasteQueue.stackMode ? .accentColor : .secondary, label: lang.l("queue.stackMode")) {
-                            if pasteQueue.stackMode && pasteQueue.remaining > 0 {
-                                showStackModeClearConfirm = true
-                            } else {
-                                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) {
-                                    pasteQueue.stackMode.toggle()
-                                }
-                            }
-                        }
-                        .help(lang.l("queue.stackMode.help"))
                         BottomBarButton(icon: "plus.circle", label: lang.l("history.add")) { showAddItem = true }
                             .keyboardShortcut("n", modifiers: .command)
                         BottomBarButton(icon: "checklist", label: lang.l("multiselect.title")) { toggleMultiSelect() }
@@ -699,13 +589,13 @@ struct MenuBarView: View {
                 item: item,
                 image: clipboardManager.resolvedImage(for: item),
                 imageURL: clipboardManager.imageFileURL(for: item)
-            ) { itemToPaste in
-                pasteItem(itemToPaste)
+            ) { itemToCopy in
+                onCopy(itemToCopy, false)
             }
         }
         .popupWindow(item: $editingItem, size: WindowLayout.editorSize) { item in
             EditSheet(item: item, clipboardManager: clipboardManager) { edited in
-                onPaste(edited, false)
+                onCopy(edited, false)
             }
         }
         .popupWindow(isPresented: $showAddItem, size: WindowLayout.editorSize) {
@@ -729,15 +619,6 @@ struct MenuBarView: View {
             Button(lang.l("button.cancel"), role: .cancel) {}
             Button(lang.l("button.clear"), role: .destructive) {
                 withAnimation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.75)) { clipboardManager.clearAll() }
-            }
-        }
-        .alert(lang.l("queue.stackModeClearConfirm"), isPresented: $showStackModeClearConfirm) {
-            Button(lang.l("button.cancel"), role: .cancel) {}
-            Button(lang.l("queue.clearAndExit"), role: .destructive) {
-                pasteQueue.clear()
-                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) {
-                    pasteQueue.stackMode = false
-                }
             }
         }
         .popupWindow(item: $diffPair) { pair in

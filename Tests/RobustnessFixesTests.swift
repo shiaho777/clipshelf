@@ -12,18 +12,23 @@ final class RobustnessFixesTests: XCTestCase {
 
         let writer = JSONHotKeyStore(storageDirectory: directory)
         try writer.saveMainHotKey(HotKeyConfig(keyCode: 11, modifiers: UInt32(controlKey | optionKey)))
-        try writer.saveQueueHotKey(HotKeyConfig(keyCode: 12, modifiers: UInt32(shiftKey)))
         try writer.saveQuickPasteHotKey(HotKeyConfig(keyCode: 13, modifiers: UInt32(controlKey)))
+
+        let file = directory.appendingPathComponent("hotkeys.json")
+        var legacy = try JSONDecoder().decode([String: HotKeyConfig].self, from: Data(contentsOf: file))
+        legacy["queue"] = HotKeyConfig(keyCode: 12, modifiers: UInt32(shiftKey))
+        try JSONEncoder().encode(legacy).write(to: file)
 
         let manager = HotKeyManager(storageDirectory: directory, hotKeyStore: writer)
         XCTAssertEqual(manager.mainHotKey.keyCode, 11)
-        XCTAssertEqual(manager.queueHotKey.keyCode, 12)
         XCTAssertEqual(manager.quickPasteHotKey.keyCode, 13)
 
         let reloaded = JSONHotKeyStore(storageDirectory: directory)
         XCTAssertEqual(try reloaded.loadMainHotKey()?.keyCode, 11)
-        XCTAssertEqual(try reloaded.loadQueueHotKey()?.keyCode, 12)
         XCTAssertEqual(try reloaded.loadQuickPasteHotKey()?.keyCode, 13)
+        try reloaded.saveMainHotKey(manager.mainHotKey)
+        let saved = try JSONDecoder().decode([String: HotKeyConfig].self, from: Data(contentsOf: file))
+        XCTAssertEqual(Set(saved.keys), ["main", "quickPaste"])
     }
 
     func testInfiniteLoopIsQuarantinedWithoutBlockingLaterScripts() async {
@@ -60,7 +65,6 @@ final class RobustnessFixesTests: XCTestCase {
         let result = ClipboardPasteboardWriter.write(
             item: item,
             to: pasteboard,
-            autoPaste: false,
             asPlainText: false,
             smartPasteEnabled: true,
             targetBundleID: nil,
@@ -79,7 +83,6 @@ final class RobustnessFixesTests: XCTestCase {
         let result = ClipboardPasteboardWriter.write(
             item: item,
             to: pasteboard,
-            autoPaste: false,
             asPlainText: false,
             smartPasteEnabled: true,
             targetBundleID: nil,

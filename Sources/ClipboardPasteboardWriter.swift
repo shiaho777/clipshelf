@@ -11,7 +11,6 @@ enum ClipboardPasteboardWriter {
     static func write(
         item: ClipboardItem,
         to pasteboard: NSPasteboard,
-        autoPaste: Bool,
         asPlainText: Bool,
         smartPasteEnabled: Bool,
         targetBundleID: String?,
@@ -20,7 +19,7 @@ enum ClipboardPasteboardWriter {
         var retainedProviders: [NSPasteboardItemDataProvider] = []
         var smartPasteDescription: String?
 
-        if autoPaste, !asPlainText, smartPasteEnabled, item.type == .text || item.type == .richText,
+        if !asPlainText, smartPasteEnabled, item.type == .text || item.type == .richText,
            let bundleID = targetBundleID,
            let payload = PasteAdapterManager.shared.adaptedPayload(
             for: bundleID,

@@ -475,8 +475,10 @@ struct ClipboardItemRow: View {
             Button { onCopy(false) } label: {
                 Label(lang.l("action.copy"), systemImage: "doc.on.doc")
             }
-            Button { onCopy(true) } label: {
-                Label(lang.l("action.pastePlain"), systemImage: "textformat")
+            if item.type != .image {
+                Button { onCopy(true) } label: {
+                    Label(lang.l("action.copyPlain"), systemImage: "textformat")
+                }
             }
             if detection.isURL {
                 Button {

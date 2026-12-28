@@ -69,7 +69,6 @@ struct SettingsGeneralSectionPanel: View {
             }
             SettingsCard(title: lang.l("settings.hotkeys.section"), icon: "keyboard") {
                 HotKeyRecorderView(hotKey: $hotKeyManager.mainHotKey)
-                HotKeyRecorderView(hotKey: $hotKeyManager.queueHotKey, label: "hotkey.queue")
                 HotKeyRecorderView(hotKey: $hotKeyManager.quickPasteHotKey, label: "hotkey.quickPaste")
             }
             SettingsCard(title: lang.l("settings.history.section"), icon: "clock.arrow.circlepath") {
