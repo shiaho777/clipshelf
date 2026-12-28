@@ -19,6 +19,24 @@ final class SQLiteHistoryStoreTests: XCTestCase {
         super.tearDown()
     }
 
+    func testDeletedIDsProtectAgainstLateWritesButDoNotSurviveReopening() throws {
+        let old = ClipboardItem(content: "removed")
+        let pending = ClipboardItem(content: "never committed")
+        let kept = ClipboardItem(content: "kept")
+        try store.saveItems([old, kept])
+        XCTAssertTrue(try store.deleteItems(ids: [old.id, pending.id]))
+        XCTAssertTrue(store.wasDeleted(old.id))
+        XCTAssertFalse(store.wasDeleted(kept.id))
+        XCTAssertFalse(try store.saveItems([old, pending, kept]))
+        XCTAssertFalse(try store.upsertItem(old))
+        XCTAssertTrue(try store.insertImportedItems([pending]).isEmpty)
+        XCTAssertNil(store.useCount(for: old.id))
+        XCTAssertEqual(try store.loadItems().map(\.id), [kept.id])
+        store = SQLiteHistoryStore(storageDirectory: tempDir)
+        XCTAssertFalse(store.wasDeleted(old.id))
+        XCTAssertEqual(try store.insertImportedItems([old]).map(\.id), [old.id])
+    }
+
     func testEmptyOCRResultSurvivesReopenWithoutSchedulingMoreWork() throws {
         let empty = ClipboardItem(type: .image, imageFileName: "empty.png", ocrText: "")
         let pending = ClipboardItem(type: .image, imageFileName: "pending.png")
@@ -50,6 +68,25 @@ final class SQLiteHistoryStoreTests: XCTestCase {
         XCTAssertEqual(candidates.map(\.content), [text])
         XCTAssertNil(candidates.first?.rtfData)
         XCTAssertEqual(try reopened.loadItems(ids: [item.id])[item.id]?.rtfData, replacement)
+    }
+
+    func testFailedDeletionRollsBackSessionMarkerAndKeepsUsage() throws {
+        var original = ClipboardItem(content: "retained", useCount: 7)
+        try store.saveItems([original])
+        var connection: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(store.dbURL.path, &connection), SQLITE_OK)
+        defer { sqlite3_close(connection) }
+        let trigger = """
+        CREATE TRIGGER reject_delete BEFORE DELETE ON clipboard_items
+        BEGIN SELECT RAISE(ABORT, 'stop'); END
+        """
+        XCTAssertEqual(sqlite3_exec(connection, trigger, nil, nil, nil), SQLITE_OK)
+        XCTAssertThrowsError(try store.deleteItems(ids: [original.id]))
+        XCTAssertFalse(store.wasDeleted(original.id))
+        XCTAssertEqual(store.useCount(for: original.id), 7)
+        original.content = "saved after failure"
+        XCTAssertTrue(try store.upsertItem(original))
+        XCTAssertEqual(try store.loadItem(id: original.id)?.content, original.content)
     }
 
     func testBulkMergeRollsBackSpilledPagesAndPreservesConflictingRows() throws {

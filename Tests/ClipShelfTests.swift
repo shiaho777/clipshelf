@@ -80,6 +80,130 @@ final class ClipboardManagerTests: XCTestCase {
         XCTAssertFalse(manager.isTransferringHistory)
     }
 
+    private func makeTemporarySQLiteStore() -> SQLiteHistoryStore {
+        let store = SQLiteHistoryStore(storageDirectory: tempDir)
+        let path = store.dbURL.path
+        addTeardownBlock { [weak store] in
+            for _ in 0..<500 {
+                if store == nil { break }
+                try await Task.sleep(nanoseconds: 10_000_000)
+            }
+            XCTAssertNil(store)
+            var db: OpaquePointer?
+            XCTAssertEqual(sqlite3_open_v2(path, &db, SQLITE_OPEN_READWRITE, nil), SQLITE_OK)
+            defer { XCTAssertEqual(sqlite3_close(db), SQLITE_OK) }
+            sqlite3_busy_timeout(db, 1000)
+            XCTAssertEqual(sqlite3_exec(db, "PRAGMA journal_mode=DELETE", nil, nil, nil), SQLITE_OK)
+        }
+        return store
+    }
+
+    func testColdPastesKeepOnlyCountsAndPreserveRichTextThroughFlushAndPin() async throws {
+        let store = makeTemporarySQLiteStore()
+        let hot = (0..<500).map { ClipboardItem(content: "recent \($0)") }
+        let rich = Data(repeating: 83, count: 65_536)
+        let cold = (0..<25).map {
+            ClipboardItem(content: "cold \($0)", rtfData: rich, type: .richText, timestamp: .distantPast, useCount: 12)
+        }
+        try store.saveItems(hot + cold)
+        prefsStore.hotWindowCount = 500
+        let board = NSPasteboard(name: .init("ClipShelf.Cold.\(UUID())"))
+        defer { board.releaseGlobally() }
+        let manager = ClipboardManager(
+            storageDirectory: tempDir, startRuntimeServices: false, historyStore: store,
+            imageStore: imageStore, preferencesStore: prefsStore, ocrService: ocrService, pasteboard: board
+        )
+        for item in cold {
+            XCTAssertTrue(manager.copyToClipboard(item))
+            XCTAssertEqual(board.data(forType: .rtf), rich)
+            XCTAssertTrue(manager.copyToClipboard(item))
+        }
+        let page = manager.search("cold", limit: 25)
+        XCTAssertEqual(page.count, 25)
+        XCTAssertTrue(page.allSatisfy { $0.useCount == 14 })
+        manager.flushPendingWrites()
+        XCTAssertEqual(manager.searchSnapshot().itemByID.count, 500)
+        XCTAssertTrue(manager.copyToClipboard(cold[0]))
+        manager.togglePin(cold[0])
+        manager.flushPendingWrites()
+        XCTAssertEqual(manager.items.first?.id, cold[0].id)
+        XCTAssertEqual(manager.items.first?.useCount, 15)
+        for item in cold {
+            let row = try XCTUnwrap(store.loadItem(id: item.id))
+            XCTAssertEqual(row.useCount, item.id == cold[0].id ? 15 : 14)
+            XCTAssertEqual(row.rtfData, rich)
+        }
+        XCTAssertNotNil(manager.updateItemContent(cold[1], newContent: "archived edit"))
+        manager.flushPendingWrites()
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.async { continuation.resume() }
+        }
+        XCTAssertNil(manager.item(byID: cold[1].id))
+        XCTAssertEqual(manager.search("archived edit").first?.id, cold[1].id)
+    }
+
+    func testCommittedDeletesLeaveSnapshotAndStillRejectStaleItems() async throws {
+        let store = makeTemporarySQLiteStore()
+        let board = NSPasteboard(name: .init("ClipShelf.Deletes.\(UUID())"))
+        defer { board.releaseGlobally() }
+        let manager = ClipboardManager(
+            storageDirectory: tempDir, startRuntimeServices: false, historyStore: store,
+            imageStore: imageStore, preferencesStore: prefsStore, ocrService: ocrService, pasteboard: board
+        )
+        let stale = manager.addTextItem(content: "repeat")
+        let replacement = manager.addTextItem(content: "repeat")
+        XCTAssertTrue(manager.searchSnapshot().deletedIDs.contains(stale.id))
+        manager.flushPendingWrites()
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.async { continuation.resume() }
+        }
+        XCTAssertTrue(manager.searchSnapshot().deletedIDs.isEmpty)
+        XCTAssertFalse(try store.upsertItem(stale))
+        manager.mergeFetchedSyncItems([stale])
+        XCTAssertEqual(manager.items.map(\.id), [replacement.id])
+        XCTAssertEqual(manager.search("repeat").map(\.id), [replacement.id])
+        manager.clearAll()
+        XCTAssertTrue(manager.searchSnapshot().deletedIDs.isEmpty)
+        XCTAssertFalse(try store.saveItems([stale, replacement]))
+    }
+
+    func testMixedPinnedAndRecentChangesPreserveIndexAndUseCounts() throws {
+        let manager = makeManager()
+        let pin = manager.addTextItem(content: "fixed", autoPin: true)
+        let entries = (0..<48).map { manager.addTextItem(content: "item \($0)") }
+        var expected = [pin.id] + entries.reversed().map(\.id)
+        for position in [1, 27, 2, 43, 0, 19, 3, 11] {
+            let target = try XCTUnwrap(manager.item(at: position))
+            manager.deleteItem(target)
+            expected.remove(at: position)
+            XCTAssertNil(manager.item(byID: target.id))
+            XCTAssertEqual(manager.items.map(\.id), expected)
+            let repeated = try XCTUnwrap(manager.item(at: 5))
+            let fresh = manager.addTextItem(content: repeated.content)
+            expected.remove(at: 5)
+            expected.insert(fresh.id, at: expected.first == pin.id ? 1 : 0)
+            XCTAssertNil(manager.item(byID: repeated.id))
+            XCTAssertEqual(manager.items.map(\.id), expected)
+        }
+        for item in manager.items {
+            XCTAssertTrue(manager.copyToClipboard(item))
+            XCTAssertEqual(manager.item(byID: item.id)?.useCount, 1)
+        }
+        XCTAssertEqual(manager.items.map(\.useCount), Array(repeating: 1, count: expected.count))
+    }
+
+    func testFullHistoryDropsOnlyTheOldestUnpinnedAndMaintainsCount() throws {
+        prefsStore.maxHistoryCount = 10
+        let manager = makeManager()
+        let pin = manager.addTextItem(content: "pin", autoPin: true)
+        let recent = (0..<70).map { manager.addTextItem(content: "number \($0)") }
+        manager.flushPendingWrites()
+        XCTAssertEqual(manager.items.map(\.id), [pin.id] + recent.suffix(9).reversed().map(\.id))
+        XCTAssertEqual(manager.totalStoredCount, 10)
+        XCTAssertEqual(try historyStore.itemCount(), 10)
+        XCTAssertNil(manager.item(byID: recent[0].id))
+    }
+
     func testAddTextItem() {
         let mgr = makeManager()
         mgr.addTextItem(content: "hello")

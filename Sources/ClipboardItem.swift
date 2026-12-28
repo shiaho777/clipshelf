@@ -272,7 +272,10 @@ struct ClipboardItem: Identifiable, Codable, Equatable {
     }
     
     var displayText: String {
-        let content = text.value
+        Self.preview(of: text.value)
+    }
+
+    static func preview(of content: String) -> String {
         let prefix = content.prefix(50)
         return prefix.endIndex == content.endIndex ? content : String(prefix) + "..."
     }

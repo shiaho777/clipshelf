@@ -7,6 +7,18 @@ final class FuzzySearchTests: XCTestCase {
         contents.map { ClipboardItem(content: $0, type: .text) }
     }
 
+    func testLongUnicodeSubsequencesAndReusableHighlights() throws {
+        let prefix = String(repeating: "汉字🌍", count: 80)
+        let items = makeItems([prefix + "İ…K K", prefix + "i x y k", prefix + "K I", prefix + "山川水"])
+        XCTAssertEqual(FuzzySearch.search("ik", in: items).map(\.id), [items[0].id, items[1].id])
+        XCTAssertEqual(FuzzySearch.search("山水", in: items).map(\.id), [items[3].id])
+        let highlight = try XCTUnwrap(FuzzySearch.Highlighter("山水 K"))
+        XCTAssertEqual(highlight.matchedIndices(in: "🌲山水 k"), [1, 2, 4])
+        XCTAssertEqual(highlight.matchedIndices(in: "K 山川水"), [0, 2, 4])
+        XCTAssertNil(highlight.matchedIndices(in: "山水"))
+        XCTAssertNil(FuzzySearch.Highlighter("   "))
+    }
+
     func testEmptyQueryReturnsAll() {
         let items = makeItems(["a", "b", "c"])
         let results = FuzzySearch.search("", in: items)

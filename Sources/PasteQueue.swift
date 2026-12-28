@@ -5,7 +5,8 @@ import SwiftUI
 final class PasteQueue: ObservableObject {
     static let shared = PasteQueue()
 
-    @Published private(set) var queue: [ClipboardItem] = []
+    private var storage: [ClipboardItem?] = []
+    var queue: [ClipboardItem] { pendingItems }
     private var headIndex: Int = 0
 
     @Published var stackMode: Bool = false {
@@ -15,62 +16,80 @@ final class PasteQueue: ObservableObject {
         }
     }
 
-    var isActive: Bool { headIndex < queue.count }
-    var remaining: Int { queue.count - headIndex }
+    var isActive: Bool { headIndex < storage.count }
+    var remaining: Int { storage.count - headIndex }
 
     func enqueue(_ items: [ClipboardItem]) {
-        queue.append(contentsOf: items)
+        guard !items.isEmpty else { return }
+        objectWillChange.send()
+        storage.append(contentsOf: items.lazy.map(Optional.some))
         NotificationCenter.default.post(name: .pasteQueueChanged, object: nil)
     }
 
     func enqueue(_ item: ClipboardItem) {
-        queue.append(item)
+        objectWillChange.send()
+        storage.append(item)
         NotificationCenter.default.post(name: .pasteQueueChanged, object: nil)
     }
 
     func dequeueNext() -> ClipboardItem? {
-        guard headIndex < queue.count else { return nil }
+        guard headIndex < storage.count else { return nil }
         objectWillChange.send()
-        let item = queue[headIndex]
+        let item = storage[headIndex]
+        storage[headIndex] = nil
         headIndex += 1
-        if headIndex >= 16, headIndex * 2 >= queue.count {
-            queue.removeFirst(headIndex)
-            headIndex = 0
-        }
+        compactStorageIfNeeded()
         NotificationCenter.default.post(name: .pasteQueueChanged, object: nil)
         return item
     }
 
     func requeueFront(_ item: ClipboardItem) {
         objectWillChange.send()
-        queue.insert(item, at: headIndex)
+        if headIndex > 0 {
+            headIndex -= 1
+            storage[headIndex] = item
+        } else {
+            storage.insert(item, at: 0)
+        }
         NotificationCenter.default.post(name: .pasteQueueChanged, object: nil)
     }
 
     func clear() {
-        queue.removeAll()
+        objectWillChange.send()
+        storage.removeAll()
         headIndex = 0
         NotificationCenter.default.post(name: .pasteQueueChanged, object: nil)
     }
 
     var pendingItems: [ClipboardItem] {
-        guard headIndex < queue.count else { return [] }
-        return Array(queue[headIndex...])
+        guard headIndex < storage.count else { return [] }
+        return storage[headIndex...].compactMap { $0 }
     }
 
     func pendingItemsPrefix(_ count: Int) -> [ClipboardItem] {
         let boundedCount = max(0, min(count, remaining))
         guard boundedCount > 0 else { return [] }
         let end = headIndex + boundedCount
-        return Array(queue[headIndex..<end])
+        return storage[headIndex..<end].compactMap { $0 }
     }
 
     func remove(at pendingIndex: Int) {
+        guard pendingIndex >= 0, pendingIndex < remaining else { return }
         let actual = headIndex + pendingIndex
-        guard actual < queue.count else { return }
         objectWillChange.send()
-        queue.remove(at: actual)
+        storage.remove(at: actual)
+        compactStorageIfNeeded()
         NotificationCenter.default.post(name: .pasteQueueChanged, object: nil)
+    }
+
+    private func compactStorageIfNeeded() {
+        if headIndex == storage.count {
+            storage.removeAll()
+            headIndex = 0
+        } else if headIndex >= 16 && headIndex * 2 >= storage.count {
+            storage = Array(storage[headIndex...])
+            headIndex = 0
+        }
     }
 }
 

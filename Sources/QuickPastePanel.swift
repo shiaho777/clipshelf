@@ -231,7 +231,7 @@ struct QuickPasteView: View {
 
             ScrollView {
                 LazyVStack(spacing: 2) {
-                    ForEach(Array(displayItems.enumerated()), id: \.element.id) { index, item in
+                    ForEach(IndexedClipboardItems(items: displayItems), id: \.element.id) { index, item in
                         quickRow(index: index, item: item)
                     }
                     if isSearching {

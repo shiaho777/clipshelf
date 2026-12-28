@@ -25,7 +25,14 @@ struct SourceAppIcon: View {
         return c
     }()
 
+    private static let missingIcons: NSCache<NSString, NSDate> = {
+        let cache = NSCache<NSString, NSDate>()
+        cache.countLimit = 64
+        return cache
+    }()
+
     static func clearCache() {
+        missingIcons.removeAllObjects()
         cache.removeAllObjects()
     }
 
@@ -33,7 +40,11 @@ struct SourceAppIcon: View {
         guard let bundleID, !bundleID.isEmpty else { return nil }
         let key = bundleID as NSString
         if let hit = cache.object(forKey: key) { return hit }
-        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else { return nil }
+        if let retry = missingIcons.object(forKey: key), retry.timeIntervalSinceNow > 0 { return nil }
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else {
+            missingIcons.setObject(NSDate(timeIntervalSinceNow: 3), forKey: key)
+            return nil
+        }
         let icon = NSWorkspace.shared.icon(forFile: url.path)
         icon.size = NSSize(width: 32, height: 32)
         cache.setObject(icon, forKey: key)
@@ -204,7 +215,12 @@ struct ClipboardItemRow: View {
     }
 
     var body: some View {
-        let detection = (item.type == .text || item.type == .richText) ? item.detection : .empty
+        let isText = item.type == .text || item.type == .richText
+        let content = item.type == .image ? "" : item.content
+        let detection = isText ? ContentDetector.analyze(content) : .empty
+        let rawPreview = ClipboardItem.preview(of: content)
+        let autoMasked = isText ? SecretMasker.masked(rawPreview) : nil
+        let looksLikeCode = item.type == .text && Self.isCodeContent(content)
         
         HStack(spacing: 8) {
             if item.isPinned {
@@ -295,11 +311,8 @@ struct ClipboardItemRow: View {
                     metaLine
                 }
             } else {
-                let rawPreview = item.displayText
-                let autoMasked = SecretMasker.masked(rawPreview)
                 let shownPreview = isSecretRevealed ? rawPreview : (autoMasked ?? rawPreview)
                 let isAutoMaskedRow = autoMasked != nil && !isSecretRevealed
-                let looksLikeCode = item.type == .text && Self.isCodeContent(item.content)
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 5) {
                         if isAutoMaskedRow {
@@ -342,7 +355,7 @@ struct ClipboardItemRow: View {
                 HStack(spacing: 4) {
                     if (item.type == .text || item.type == .richText)
                         && !(item.isSensitive && !isUnlocked)
-                        && SecretMasker.masked(item.displayText) != nil {
+                        && autoMasked != nil {
                         rowActionButton(
                             icon: isSecretRevealed ? "eye.slash" : "eye",
                             color: .orange.opacity(0.8)
@@ -549,7 +562,7 @@ struct ClipboardItemRow: View {
             loadedImage = cachedRowThumbnail ?? imageData.flatMap(NSImage.init(data:))
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(accessibilityDescription)
+        .accessibilityLabel(accessibilityDescription(preview: rawPreview))
         .accessibilityHint(item.isPinned ? lang.l("action.unpin") : lang.l("action.pin"))
         .accessibilityIdentifier("clipboardItem-\(item.id.uuidString)")
     }
@@ -583,7 +596,7 @@ struct ClipboardItemRow: View {
         .frame(width: 180)
     }
 
-    private var accessibilityDescription: String {
+    private func accessibilityDescription(preview: String) -> String {
         let typeDesc: String
         switch item.type {
         case .text: typeDesc = lang.l("a11y.type.text")
@@ -595,7 +608,7 @@ struct ClipboardItemRow: View {
         if item.isPinned { extras.append(lang.l("a11y.pinned")) }
         if item.isSensitive { extras.append(lang.l("a11y.sensitive")) }
         let suffix = extras.isEmpty ? "" : ", " + extras.joined(separator: ", ")
-        let content = item.type == .image ? (item.recognizedText ?? lang.l("item.image")) : item.displayText
+        let content = item.type == .image ? (item.recognizedText ?? lang.l("item.image")) : preview
         return "\(typeDesc)\(suffix): \(content)"
     }
 

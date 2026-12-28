@@ -10,7 +10,6 @@ let SQLITE_TRANSIENT_DESTRUCTOR = unsafeBitCast(-1, to: sqlite3_destructor_type.
 final class SQLiteHistoryStore: ClipboardHistoryStore, @unchecked Sendable {
     private var db: OpaquePointer?
     private let dbLock = NSRecursiveLock()
-    private var deletedIDs: Set<UUID> = []
     private var storedStates: [UUID: StoredState] = [:]
 
     private struct StoredState: Equatable {
@@ -117,6 +116,20 @@ final class SQLiteHistoryStore: ClipboardHistoryStore, @unchecked Sendable {
         return names
     }
 
+    func useCount(for id: UUID) -> Int? {
+        withDatabaseLock {
+            if let state = storedStates[id] { return state.useCount }
+            guard let stmt = cachedStatement("SELECT use_count FROM clipboard_items WHERE id = ?") else { return nil }
+            defer {
+                sqlite3_reset(stmt)
+                sqlite3_clear_bindings(stmt)
+            }
+            sqlite3_bind_text(stmt, 1, id.uuidString, -1, SQLITE_TRANSIENT_DESTRUCTOR)
+            guard sqlite3_step(stmt) == SQLITE_ROW else { return nil }
+            return Int(sqlite3_column_int64(stmt, 0))
+        }
+    }
+
     func loadItem(id: UUID) throws -> ClipboardItem? {
         try withDatabaseLock {
             try loadItemLocked(id: id)
@@ -214,7 +227,7 @@ final class SQLiteHistoryStore: ClipboardHistoryStore, @unchecked Sendable {
         var seen = Set<UUID>()
         var changed: [ClipboardItem] = []
         var states: [UUID: StoredState] = [:]
-        for var item in items where !deletedIDs.contains(item.id) && seen.insert(item.id).inserted {
+        for var item in items where seen.insert(item.id).inserted {
             if let current = storedStates[item.id] {
                 item.useCount = max(current.useCount, item.useCount)
                 item.timestamp = max(current.timestamp, item.timestamp)
@@ -381,7 +394,7 @@ final class SQLiteHistoryStore: ClipboardHistoryStore, @unchecked Sendable {
         guard db != nil else { throw StoreError.databaseNotOpen }
 
         let state = StoredState(item)
-        guard !deletedIDs.contains(item.id), storedStates[item.id] != state else { return false }
+        guard storedStates[item.id] != state else { return false }
 
         exec("BEGIN")
         let result = insertItemsPrepared([item])
@@ -410,17 +423,12 @@ final class SQLiteHistoryStore: ClipboardHistoryStore, @unchecked Sendable {
         guard db != nil else { throw StoreError.databaseNotOpen }
         guard !ids.isEmpty else { return false }
 
-        exec("BEGIN")
-        let anyFailed = !deleteItemsPrepared(ids)
-
-        if anyFailed {
+        guard exec("BEGIN") else { throw StoreError.queryFailed(String(cString: sqlite3_errmsg(db))) }
+        guard deleteItemsPrepared(ids), exec("COMMIT") else {
+            let message = String(cString: sqlite3_errmsg(db))
             exec("ROLLBACK")
-            logger.error("deleteItems failed; transaction rolled back")
-            return false
+            throw StoreError.queryFailed(message)
         }
-
-        exec("COMMIT")
-        deletedIDs.formUnion(ids)
         for id in ids { storedStates.removeValue(forKey: id) }
         return true
     }
@@ -517,6 +525,9 @@ final class SQLiteHistoryStore: ClipboardHistoryStore, @unchecked Sendable {
             exec("PRAGMA busy_timeout=5000")
             exec("PRAGMA cache_size=-1024")
             exec("PRAGMA cache_spill=256")
+            exec("PRAGMA temp_store=FILE")
+            exec("CREATE TEMP TABLE session_deletions(id TEXT PRIMARY KEY) WITHOUT ROWID")
+            exec("PRAGMA temp.cache_size=-256")
         }
     }
 
@@ -654,16 +665,15 @@ final class SQLiteHistoryStore: ClipboardHistoryStore, @unchecked Sendable {
     func insertImportedItems(_ items: [ClipboardItem]) throws -> [ClipboardItem] {
         try withDatabaseLock {
             guard let db else { throw StoreError.databaseNotOpen }
-            let eligible = items.filter { !deletedIDs.contains($0.id) }
-            guard !eligible.isEmpty else { return [] }
+            guard !items.isEmpty else { return [] }
             guard exec("BEGIN IMMEDIATE") else { throw StoreError.queryFailed(String(cString: sqlite3_errmsg(db))) }
-            let result = insertItemsPrepared(eligible, insertOnly: true)
+            let result = insertItemsPrepared(items, insertOnly: true)
             guard result.allStepsOK, exec("COMMIT") else {
                 let message = String(cString: sqlite3_errmsg(db))
                 exec("ROLLBACK")
                 throw StoreError.queryFailed(message)
             }
-            return eligible.filter { result.writtenIDs.contains($0.id) }
+            return items.filter { result.writtenIDs.contains($0.id) }
         }
     }
 
@@ -672,7 +682,8 @@ final class SQLiteHistoryStore: ClipboardHistoryStore, @unchecked Sendable {
         let sql = """
         INSERT INTO clipboard_items
         (id, content, rtf_data, type, timestamp, is_pinned, use_count, image_hash, image_file_name, ocr_text, source_bundle_id, source_app_name, is_sensitive, expires_at, content_enc, rtf_enc, is_enc, is_screenshot)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+        WHERE NOT EXISTS (SELECT 1 FROM temp.session_deletions WHERE id = ?1)
         """
         let conflict = insertOnly ? "ON CONFLICT(id) DO NOTHING" : """
         ON CONFLICT(id) DO UPDATE SET
@@ -718,21 +729,31 @@ final class SQLiteHistoryStore: ClipboardHistoryStore, @unchecked Sendable {
         return (true, written)
     }
 
-    private func deleteItemsPrepared(_ ids: Set<UUID>) -> Bool {
-        guard db != nil else { return false }
-        guard !ids.isEmpty else { return true }
-        guard let stmt = cachedStatement("DELETE FROM clipboard_items WHERE id = ?") else { return false }
-        defer { sqlite3_reset(stmt); sqlite3_clear_bindings(stmt) }
-        for id in ids {
-            sqlite3_bind_text(stmt, 1, id.uuidString, -1, SQLITE_TRANSIENT_DESTRUCTOR)
-            if sqlite3_step(stmt) != SQLITE_DONE {
-                logger.error("SQL step failed: \(String(cString: sqlite3_errmsg(self.db!)))")
+    func wasDeleted(_ id: UUID) -> Bool {
+        withDatabaseLock {
+            guard db != nil, let stmt = cachedStatement("SELECT 1 FROM temp.session_deletions WHERE id = ?") else { return true }
+            defer {
                 sqlite3_reset(stmt)
                 sqlite3_clear_bindings(stmt)
-                return false
             }
-            sqlite3_reset(stmt)
-            sqlite3_clear_bindings(stmt)
+            sqlite3_bind_text(stmt, 1, id.uuidString, -1, SQLITE_TRANSIENT_DESTRUCTOR)
+            return sqlite3_step(stmt) != SQLITE_DONE
+        }
+    }
+
+    private func deleteItemsPrepared(_ ids: Set<UUID>) -> Bool {
+        guard let mark = cachedStatement("INSERT OR IGNORE INTO temp.session_deletions(id) VALUES (?)"),
+              let delete = cachedStatement("DELETE FROM clipboard_items WHERE id = ?") else { return false }
+        for id in ids {
+            let key = id.uuidString
+            for stmt in [mark, delete] {
+                defer {
+                    sqlite3_reset(stmt)
+                    sqlite3_clear_bindings(stmt)
+                }
+                sqlite3_bind_text(stmt, 1, key, -1, SQLITE_TRANSIENT_DESTRUCTOR)
+                guard sqlite3_step(stmt) == SQLITE_DONE else { return false }
+            }
         }
         return true
     }

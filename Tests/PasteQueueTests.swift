@@ -42,6 +42,24 @@ final class PasteQueueTests: XCTestCase {
         XCTAssertFalse(queue.isActive)
     }
     
+    func testQueueRequeueAndRemovalAcrossCompaction() {
+        let entries = (0..<40).map { ClipboardItem(content: "item \($0)") }
+        queue.enqueue(entries)
+        for item in entries.prefix(21) { XCTAssertEqual(queue.dequeueNext()?.id, item.id) }
+        XCTAssertEqual(queue.queue.map(\.id), entries.dropFirst(21).map(\.id))
+        queue.remove(at: -1)
+        queue.remove(at: queue.remaining)
+        queue.requeueFront(entries[20])
+        queue.requeueFront(entries[19])
+        queue.remove(at: 1)
+        XCTAssertEqual(queue.pendingItemsPrefix(2).map(\.id), [entries[19].id, entries[21].id])
+        XCTAssertEqual(queue.remaining, 20)
+        while queue.isActive { _ = queue.dequeueNext() }
+        XCTAssertTrue(queue.queue.isEmpty)
+        queue.requeueFront(entries[0])
+        XCTAssertEqual(queue.dequeueNext()?.id, entries[0].id)
+    }
+
     func testDequeueFromEmptyReturnsNil() {
         XCTAssertNil(queue.dequeueNext())
     }

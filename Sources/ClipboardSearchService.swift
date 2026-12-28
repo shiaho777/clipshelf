@@ -10,6 +10,14 @@ enum ClipboardSearchService {
         let embeddingCache: [UUID: [Float32]]
         let deletedIDs: Set<UUID>
         let store: ClipboardHistoryStore
+        var pendingUseCounts: [UUID: Int] = [:]
+
+        func applyingPendingCount(to item: ClipboardItem) -> ClipboardItem {
+            guard let count = pendingUseCounts[item.id], count > item.useCount else { return item }
+            var updated = item
+            updated.useCount = count
+            return updated
+        }
 
         func resolve(_ ids: [UUID], limit: Int?, matching predicate: (ClipboardItem) -> Bool) -> [ClipboardItem] {
             var results: [ClipboardItem] = []
@@ -20,7 +28,9 @@ enum ClipboardSearchService {
                 let missing = batch.filter { itemByID[$0] == nil && !deletedIDs.contains($0) }
                 let loaded = missing.isEmpty ? [:] : (try? store.loadItems(ids: missing)) ?? [:]
                 for id in batch {
-                    guard let item = itemByID[id] ?? loaded[id], predicate(item) else { continue }
+                    guard let candidate = itemByID[id] ?? loaded[id] else { continue }
+                    let item = applyingPendingCount(to: candidate)
+                    guard predicate(item) else { continue }
                     results.append(item)
                     if results.count == limit { return results }
                 }
@@ -59,8 +69,11 @@ enum ClipboardSearchService {
         let parsed = FuzzySearch.parseQuery(trimmed)
         func currentFullTextHit(_ id: UUID) -> Bool {
             guard let item = snapshot.itemByID[id] else { return true }
-            let fields = [item.content, item.ocrText, item.sourceAppName].compactMap { $0?.lowercased() }
-            return parsed.textTokens.allSatisfy { token in fields.contains { $0.contains(token) } }
+            let content = item.content.lowercased()
+            return parsed.textTokens.allSatisfy { token in
+                content.contains(token) || item.ocrText?.lowercased().contains(token) == true
+                    || item.sourceAppName?.lowercased().contains(token) == true
+            }
         }
         var fullTextIDs: [UUID] = []
         if !trimmed.isEmpty && !parsed.hasMetadataFilters {
@@ -81,7 +94,7 @@ enum ClipboardSearchService {
         var ranking = FuzzySearch.Ranking<UUID>(parsed: parsed, limit: limit)
         func consider(_ candidate: ClipboardItem) -> Bool {
             if Task.isCancelled { return false }
-            let item = snapshot.itemByID[candidate.id] ?? candidate
+            let item = snapshot.applyingPendingCount(to: snapshot.itemByID[candidate.id] ?? candidate)
             guard eligible(item) else { return true }
             if exactIDs.contains(item.id) {
                 accepted.insert(item.id)
@@ -92,13 +105,18 @@ enum ClipboardSearchService {
         }
 
         var excluded = snapshot.deletedIDs
+        excluded.reserveCapacity(excluded.count + snapshot.items.count)
         for item in snapshot.items {
             excluded.insert(item.id)
             if !consider(item) { break }
         }
         if !ranking.isComplete && !Task.isCancelled {
             do {
-                try snapshot.store.visitSearchCandidates(excluding: excluded, consider)
+                if let store = snapshot.store as? SQLiteHistoryStore, predicate == nil {
+                    try store.visitSearchCandidates(excluding: excluded, rankingFor: parsed, consider)
+                } else {
+                    try snapshot.store.visitSearchCandidates(excluding: excluded, consider)
+                }
             } catch {
                 logger.error("History scan failed: \(error.localizedDescription)")
             }

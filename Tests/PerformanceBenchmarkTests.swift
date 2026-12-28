@@ -347,6 +347,39 @@ final class PerformanceBenchmarkTests: XCTestCase {
         XCTAssertNil(cache.data(for: "large") { nil })
     }
 
+    func testConcurrentThumbnailRequestsShareLoadsAndInvalidateEverySize() throws {
+        let cache = ImageCache()
+        let png = makePNGData(width: 512, height: 512)
+        let counter = NSCountedSet()
+        let lock = NSLock()
+        DispatchQueue.concurrentPerform(iterations: 12) { _ in
+            let value = cache.thumbnailData(for: "shared", maxPixelSize: 160) {
+                lock.withLock { counter.add("load") }
+                return png
+            }
+            XCTAssertNotNil(value)
+        }
+        XCTAssertEqual(counter.count(for: "load"), 1)
+        XCTAssertNotNil(cache.cachedThumbnail(for: "shared", maxPixelSize: 160))
+        XCTAssertNotNil(cache.thumbnail(for: "shared", maxPixelSize: 80) { png })
+        XCTAssertNotNil(cache.thumbnailData(for: "other", maxPixelSize: 80) { png })
+        cache.removeShared(fileName: "shared")
+        XCTAssertNil(cache.cachedThumbnail(for: "shared", maxPixelSize: 160))
+        XCTAssertNil(cache.cachedThumbnail(for: "shared", maxPixelSize: 80))
+        XCTAssertNotNil(cache.cachedThumbnail(for: "other", maxPixelSize: 80))
+    }
+
+    func testPanelDismissalDuringImageLoadDoesNotRepopulateCache() {
+        let cache = ImageCache()
+        let png = makePNGData(width: 512, height: 512)
+        let result = cache.thumbnailData(for: "interrupted", maxPixelSize: 160) {
+            cache.clearAll()
+            return png
+        }
+        XCTAssertNotNil(result)
+        XCTAssertNil(cache.cachedThumbnail(for: "interrupted", maxPixelSize: 160))
+    }
+
     func testImageThumbnailDiskCacheAvoidsReloadingOriginalImage() {
         let imageData = makePNGData(width: 512, height: 512)
         let fileName = "disk-large.png"
@@ -368,6 +401,9 @@ final class PerformanceBenchmarkTests: XCTestCase {
         XCTAssertNotNil(first)
         XCTAssertEqual(second, first)
         XCTAssertEqual(loaderCalls, 0)
+        let decoded = ImageCache.shared.cachedThumbnail(for: fileName, maxPixelSize: 80)
+        XCTAssertEqual(decoded?.size, NSSize(width: 80, height: 80))
+        XCTAssertTrue(decoded === ImageCache.shared.cachedThumbnail(for: fileName, maxPixelSize: 80))
     }
 
     @MainActor

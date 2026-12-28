@@ -7,94 +7,55 @@ struct ClipboardContentIndexKey: Hashable {
 
 @MainActor
 final class ClipboardHistoryIndex {
-    private(set) var itemIndexByID: [UUID: Int] = [:]
-    private(set) var itemIndexEpochByID: [UUID: Int] = [:]
+    private var offsets: [UUID: Int] = [:]
+    private var headShift = 0
     private(set) var itemByID: [UUID: ClipboardItem] = [:]
     private(set) var unpinnedIDsByContentKey: [ClipboardContentIndexKey: Set<UUID>] = [:]
     private(set) var unpinnedImageIDsByHash: [String: Set<UUID>] = [:]
     private(set) var imageFileReferenceCounts: [String: Int] = [:]
-    private(set) var itemIndexByIDNeedsRebuild = false
-    private(set) var unpinnedHeadInsertEpoch = 0
-    private(set) var pendingUseCountsByID: [UUID: Int] = [:]
 
-    func rebuild(from items: inout [ClipboardItem]) {
-        applyPendingUseCounts(to: &items)
-        itemIndexByID.removeAll(keepingCapacity: true)
-        itemIndexEpochByID.removeAll(keepingCapacity: true)
+    func rebuild(from items: [ClipboardItem]) {
+        offsets.removeAll(keepingCapacity: true)
         itemByID.removeAll(keepingCapacity: true)
         unpinnedIDsByContentKey.removeAll(keepingCapacity: true)
         unpinnedImageIDsByHash.removeAll(keepingCapacity: true)
         imageFileReferenceCounts.removeAll(keepingCapacity: true)
-        itemIndexByIDNeedsRebuild = false
-        unpinnedHeadInsertEpoch = 0
-
+        headShift = 0
         for (index, item) in items.enumerated() {
-            itemIndexByID[item.id] = index
-            itemByID[item.id] = item
-            indexUnpinnedLookup(item)
-            if let fileName = item.imageFileName {
-                imageFileReferenceCounts[fileName, default: 0] += 1
-            }
+            offsets[item.id] = index
+            addToLookups(item)
         }
     }
 
-    func applyPendingUseCounts(to items: inout [ClipboardItem]) {
-        guard !pendingUseCountsByID.isEmpty else { return }
-        if itemIndexByIDNeedsRebuild {
-            for index in items.indices {
-                if let useCount = pendingUseCountsByID[items[index].id] {
-                    items[index].useCount = useCount
-                }
-            }
+    func rebuildPositions(_ items: [ClipboardItem]) {
+        headShift = 0
+        offsets.removeAll(keepingCapacity: true)
+        for (index, item) in items.enumerated() { offsets[item.id] = index }
+    }
+
+    func index(for id: UUID, items: [ClipboardItem]) -> Int? {
+        guard let offset = offsets[id], let item = itemByID[id] else { return nil }
+        let position = item.isPinned ? offset : offset + headShift
+        if items.indices.contains(position), items[position].id == id { return position }
+        rebuild(from: items)
+        return offsets[id]
+    }
+
+    func didRemove(at index: Int, from items: [ClipboardItem], pinnedCount: Int) {
+        if index < pinnedCount {
+            rebuildPositions(items)
+        } else if index - pinnedCount < items.count - index {
+            headShift -= 1
+            for i in pinnedCount..<index { offsets[items[i].id] = i - headShift }
         } else {
-            for (id, useCount) in pendingUseCountsByID {
-                if let index = resolvedIndex(for: id),
-                   index < items.count,
-                   items[index].id == id {
-                    items[index].useCount = useCount
-                }
-            }
+            for i in index..<items.count { offsets[items[i].id] = i - headShift }
         }
-        pendingUseCountsByID.removeAll(keepingCapacity: true)
     }
 
-    func index(for id: UUID, items: inout [ClipboardItem]) -> Int? {
-        if itemIndexByIDNeedsRebuild {
-            rebuild(from: &items)
-        }
-        guard let index = resolvedIndex(for: id) else { return nil }
-        if index >= 0, index < items.count, items[index].id == id {
-            return index
-        }
-        rebuild(from: &items)
-        guard let rebuilt = itemIndexByID[id],
-              rebuilt >= 0,
-              rebuilt < items.count,
-              items[rebuilt].id == id else {
-            return nil
-        }
-        return rebuilt
-    }
-
-    func resolvedIndex(for id: UUID) -> Int? {
-        guard let storedIndex = itemIndexByID[id],
-              let item = itemByID[id] else { return nil }
-        if item.isPinned {
-            return storedIndex
-        }
-        let epoch = itemIndexEpochByID[id] ?? 0
-        return storedIndex + max(0, unpinnedHeadInsertEpoch - epoch)
-    }
-
-    func remove(ids: Set<UUID>, removePendingUseCounts: Bool = true) {
+    func remove(ids: Set<UUID>) {
         guard !ids.isEmpty else { return }
         for id in ids {
-            if removePendingUseCounts {
-                pendingUseCountsByID.removeValue(forKey: id)
-            }
-            guard let item = itemByID.removeValue(forKey: id) else { continue }
-            itemIndexByID.removeValue(forKey: id)
-            itemIndexEpochByID.removeValue(forKey: id)
+            guard let item = itemByID.removeValue(forKey: id), offsets.removeValue(forKey: id) != nil else { continue }
             removeUnpinnedLookup(item)
             if let fileName = item.imageFileName,
                let count = imageFileReferenceCounts[fileName] {
@@ -107,45 +68,26 @@ final class ClipboardHistoryIndex {
         }
     }
 
-    func insert(_ item: ClipboardItem, at index: Int, itemsCount: Int, pinnedCount: Int) {
-        if !itemIndexByIDNeedsRebuild && !item.isPinned && index == pinnedCount {
-            unpinnedHeadInsertEpoch += 1
-        } else if index < itemsCount - 1 {
-            itemIndexByIDNeedsRebuild = true
-        }
-        itemIndexByID[item.id] = index
-        if item.isPinned {
-            itemIndexEpochByID.removeValue(forKey: item.id)
+    func insert(_ item: ClipboardItem, at index: Int, items: [ClipboardItem], pinnedCount: Int) {
+        if !item.isPinned && index == pinnedCount {
+            headShift += 1
+            offsets[item.id] = index - headShift
         } else {
-            itemIndexEpochByID[item.id] = unpinnedHeadInsertEpoch
+            rebuildPositions(items)
         }
+        addToLookups(item)
+    }
+
+    func update(_ item: ClipboardItem, at index: Int) {
+        remove(ids: [item.id])
+        offsets[item.id] = item.isPinned ? index : index - headShift
+        addToLookups(item)
+    }
+
+    private func addToLookups(_ item: ClipboardItem) {
         itemByID[item.id] = item
         indexUnpinnedLookup(item)
         if let fileName = item.imageFileName {
-            imageFileReferenceCounts[fileName, default: 0] += 1
-        }
-    }
-
-    func update(_ item: ClipboardItem, at index: Int, items: inout [ClipboardItem]) {
-        var updatedItem = item
-        if let useCount = pendingUseCountsByID[item.id] {
-            updatedItem.useCount = useCount
-            if index < items.count, items[index].id == item.id {
-                items[index].useCount = useCount
-            }
-        }
-        if let old = itemByID[updatedItem.id] {
-            remove(ids: [old.id], removePendingUseCounts: false)
-        }
-        itemByID[updatedItem.id] = updatedItem
-        itemIndexByID[updatedItem.id] = index
-        if updatedItem.isPinned {
-            itemIndexEpochByID.removeValue(forKey: updatedItem.id)
-        } else {
-            itemIndexEpochByID[updatedItem.id] = unpinnedHeadInsertEpoch
-        }
-        indexUnpinnedLookup(updatedItem)
-        if let fileName = updatedItem.imageFileName {
             imageFileReferenceCounts[fileName, default: 0] += 1
         }
     }
@@ -154,16 +96,8 @@ final class ClipboardHistoryIndex {
         itemByID[item.id] = item
     }
 
-    func markNeedsRebuild() {
-        itemIndexByIDNeedsRebuild = true
-    }
-
-    func setPendingUseCount(_ useCount: Int, for id: UUID) {
-        pendingUseCountsByID[id] = useCount
-    }
-
-    func clearPendingUseCount(for id: UUID) {
-        pendingUseCountsByID.removeValue(forKey: id)
+    func setUseCount(_ useCount: Int, for id: UUID) {
+        itemByID[id]?.useCount = useCount
     }
 
     func hasOtherImageReferences(for fileName: String?) -> Bool {

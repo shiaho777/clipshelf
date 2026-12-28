@@ -31,6 +31,16 @@ enum FilterType: Equatable, Hashable {
     }
 }
 
+struct IndexedClipboardItems: RandomAccessCollection {
+    let items: [ClipboardItem]
+    var startIndex: Int { items.startIndex }
+    var endIndex: Int { items.endIndex }
+
+    subscript(position: Int) -> (offset: Int, element: ClipboardItem) {
+        (position, items[position])
+    }
+}
+
 struct ClipboardListPage {
     let items: [ClipboardItem]
     let hasMore: Bool
@@ -142,11 +152,13 @@ final class ClipboardPanelSearch: ObservableObject {
         let page = Array(searched.prefix(visibleCount))
         var map: [UUID: Set<Int>] = [:]
         let terms = FuzzySearch.parseQuery(query).textTokens.joined(separator: " ")
-        for item in page {
-            if Task.isCancelled { break }
-            let displayText = item.type == .image ? (item.ocrText ?? "") : item.displayText
-            if let indices = FuzzySearch.matchedIndices(query: terms, in: displayText) {
-                map[item.id] = indices
+        if let highlighter = FuzzySearch.Highlighter(terms) {
+            for item in page {
+                if Task.isCancelled { break }
+                let displayText = item.type == .image ? (item.ocrText ?? "") : item.displayText
+                if let indices = highlighter.matchedIndices(in: displayText) {
+                    map[item.id] = indices
+                }
             }
         }
         return Page(

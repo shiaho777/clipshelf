@@ -11,7 +11,18 @@ class ClipboardManager: ObservableObject {
         static let hotWindowCount = 2_000
     }
 
-    @Published var items: [ClipboardItem] = []
+    private var history: [ClipboardItem] = []
+    var items: [ClipboardItem] {
+        get { history }
+        set {
+            objectWillChange.send()
+            history = newValue
+        }
+        _modify {
+            objectWillChange.send()
+            yield &history
+        }
+    }
     @Published var maxHistoryCount: Int = Defaults.maxHistoryCount {
         didSet {
             guard oldValue != maxHistoryCount else { return }
@@ -68,6 +79,7 @@ class ClipboardManager: ObservableObject {
     )
 
     private let pasteboard: NSPasteboard
+    private var startupMaintenance: Task<Void, Never>?
     private var cleanupTimer: Timer?
     private var cachedExcludedBundleIDs: Set<String> = ClipboardManager.defaultExcludedBundleIDs
     private let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "ClipShelf", category: "Storage")
@@ -88,7 +100,7 @@ class ClipboardManager: ObservableObject {
     private var ingestPipeline: ClipboardIngestPipeline!
     private var isInitializing = true
     private var deletedIDTombstones: Set<UUID> = []
-    private var suppressItemsPublish = false
+    private var deletionsSinceMemoryRelease = 0
     private var coldTrimPending = false
 
     var pendingOCRQueueDepth: Int { ocrQueue?.depth ?? 0 }
@@ -118,33 +130,30 @@ class ClipboardManager: ObservableObject {
     private var pinnedCount: Int { cachedPinnedCount }
 
     private func rebuildItemIndexes() {
-        historyIndex.rebuild(from: &items)
-    }
-
-    private func applyPendingUseCountsToItems() {
-        historyIndex.applyPendingUseCounts(to: &items)
+        historyIndex.rebuild(from: items)
     }
 
     private func indexForItem(id: UUID) -> Int? {
-        historyIndex.index(for: id, items: &items)
+        historyIndex.index(for: id, items: items)
     }
 
-    private func removeIDsFromIndexes(_ ids: Set<UUID>, removePendingUseCounts: Bool = true) {
-        historyIndex.remove(ids: ids, removePendingUseCounts: removePendingUseCounts)
+    private func removeIDsFromIndexes(_ ids: Set<UUID>) {
+        historyIndex.remove(ids: ids)
     }
 
     private func insertItemIntoIndexes(_ item: ClipboardItem, at index: Int) {
         deletedIDTombstones.remove(item.id)
-        historyIndex.insert(item, at: index, itemsCount: items.count, pinnedCount: cachedPinnedCount)
+        historyIndex.insert(item, at: index, items: items, pinnedCount: cachedPinnedCount)
     }
 
     private func updateIndexedItem(_ item: ClipboardItem, at index: Int) {
-        historyIndex.update(item, at: index, items: &items)
+        historyIndex.update(item, at: index)
     }
 
     private func deleteItemsFromMemory(ids: Set<UUID>) -> [ClipboardItem] {
         guard !ids.isEmpty else { return [] }
         var removed: [ClipboardItem] = []
+        var singleIndex: Int?
         if ids.count <= 16 {
             var offsets: [(index: Int, item: ClipboardItem)] = []
             offsets.reserveCapacity(ids.count)
@@ -157,42 +166,32 @@ class ClipboardManager: ObservableObject {
                 items.remove(at: pair.index)
                 removed.append(pair.item)
             }
-            if !offsets.isEmpty {
-                historyIndex.markNeedsRebuild()
-            }
+            if offsets.count == 1 { singleIndex = offsets[0].index }
         } else {
             items.removeAll { item in
                 guard ids.contains(item.id) else { return false }
                 removed.append(item)
                 return true
             }
-            if !removed.isEmpty {
-                historyIndex.markNeedsRebuild()
+        }
+        let removedHotItems = !removed.isEmpty
+        if removed.count < ids.count {
+            let hotIDs = Set(removed.map(\.id))
+            for id in ids where !hotIDs.contains(id) {
+                if let item = itemByID[id] { removed.append(item) }
             }
         }
-        var removedIDs = Set(removed.map(\.id))
-        let unresolved = ids.subtracting(removedIDs)
-        if !unresolved.isEmpty {
-            var coldRemoved: [ClipboardItem] = []
-            for id in unresolved {
-                if let item = itemByID[id] {
-                    coldRemoved.append(item)
-                }
-            }
-            removeIDsFromIndexes(unresolved)
-            ocrQueue?.remove(ids: unresolved)
-            deletedIDTombstones.formUnion(unresolved)
-            removed.append(contentsOf: coldRemoved)
-            removedIDs.formUnion(unresolved)
+        removeIDsFromIndexes(ids)
+        if let singleIndex {
+            historyIndex.didRemove(at: singleIndex, from: items, pinnedCount: cachedPinnedCount)
+        } else if removedHotItems {
+            historyIndex.rebuildPositions(items)
         }
-        if !removed.isEmpty {
-            removeIDsFromIndexes(removedIDs)
-            ocrQueue?.remove(ids: removedIDs)
-            embeddings.remove(removedIDs)
-            recomputePinnedCount()
-            totalStoredCount = max(0, totalStoredCount - removed.count)
-            deletedIDTombstones.formUnion(removedIDs)
-        }
+        ocrQueue?.remove(ids: ids)
+        embeddings.remove(ids)
+        if removed.contains(where: \.isPinned) { recomputePinnedCount() }
+        totalStoredCount = max(0, totalStoredCount - removed.count)
+        deletedIDTombstones.formUnion(ids)
         SpotlightIndexService.shared.deindexItems(ids: ids)
         return removed
     }
@@ -232,15 +231,25 @@ class ClipboardManager: ObservableObject {
     }
 
     private func incrementUseCount(for id: UUID) {
-        guard var item = resolveItemIncludingColdStorage(id: id) else { return }
-        let useCount = (historyIndex.pendingUseCountsByID[id] ?? item.useCount) + 1
-        item.useCount = useCount
-        historyIndex.setItem(item)
-        historyIndex.setPendingUseCount(useCount, for: id)
-        if let index = indexForItem(id: id), index < items.count, items[index].id == id {
-            items[index].useCount = useCount
+        guard !deletedIDTombstones.contains(id) else { return }
+        let previous: Int
+        if let current = itemByID[id] {
+            previous = current.useCount
+        } else if let pending = persistence.pendingUseCount(for: id) {
+            previous = pending
+        } else if let store = historyStore as? SQLiteHistoryStore {
+            guard let count = store.useCount(for: id) else { return }
+            previous = count
+        } else {
+            guard let item = try? historyStore.loadItem(id: id) else { return }
+            previous = item.useCount
         }
-        scheduleUseCountPersistence(id: id, useCount: useCount)
+        let count = max(previous, persistence.pendingUseCount(for: id) ?? 0) + 1
+        historyIndex.setUseCount(count, for: id)
+        if let index = indexForItem(id: id) {
+            items[index].useCount = count
+        }
+        persistence.scheduleUseCount(id: id, useCount: count)
     }
 
     private func noteHistoryMutation() {
@@ -256,7 +265,7 @@ class ClipboardManager: ObservableObject {
             persistence.upsert(item)
             return
         }
-        persistence.upsert(item) { [weak self] id in
+        persistence.upsert(item) { [weak self] id, _ in
             guard let self, let current = self.item(byID: id) else { return }
             self.embeddings.schedule(current, in: self.historyStore)
         }
@@ -265,13 +274,17 @@ class ClipboardManager: ObservableObject {
     private func persistDeletedIDsIncrementally(_ ids: Set<UUID>) {
         guard !ids.isEmpty else { return }
         embeddings.remove(ids)
-        persistence.delete(ids: ids)
+        persistence.delete(ids: ids) { [weak self] in
+            guard let self else { return }
+            self.deletedIDTombstones.subtract(ids)
+            self.deletionsSinceMemoryRelease += ids.count
+            if self.deletionsSinceMemoryRelease >= 256 && self.deletedIDTombstones.isEmpty {
+                self.deletedIDTombstones.removeAll()
+                self.releaseUnusedMemory()
+            }
+        }
     }
 
-    private func scheduleUseCountPersistence(id: UUID, useCount: Int) {
-        persistence.scheduleUseCount(id: id, useCount: useCount)
-    }
-    
     private func recomputePinnedCount() {
         cachedPinnedCount = items.reduce(0) { $0 + ($1.isPinned ? 1 : 0) }
     }
@@ -364,12 +377,13 @@ class ClipboardManager: ObservableObject {
     }
 
     private func scheduleDeferredStartupMaintenance() {
-        Task { [weak self] in
-            guard let self else { return }
-            try? await Task.sleep(nanoseconds: 5_000_000_000)
-            self.imageManager.pruneImages(keeping: self.items, history: self.historyStore)
-            try? await Task.sleep(nanoseconds: 5_000_000_000)
-            self.migrateOCRForExistingImages()
+        startupMaintenance = Task { [weak self] in
+            do {
+                try await Task.sleep(nanoseconds: 5_000_000_000)
+                if let self { self.imageManager.pruneImages(keeping: self.items, history: self.historyStore) }
+                try await Task.sleep(nanoseconds: 5_000_000_000)
+                self?.migrateOCRForExistingImages()
+            } catch {}
         }
     }
 
@@ -394,6 +408,8 @@ class ClipboardManager: ObservableObject {
 
     
     deinit {
+        startupMaintenance?.cancel()
+        thumbnailPrefetch?.cancel()
         pendingMemoryRelease?.cancel()
         monitor.stop()
         cleanupTimer?.invalidate()
@@ -488,7 +504,7 @@ class ClipboardManager: ObservableObject {
             let loaded = try historyStore.loadItems(limit: hotWindowCount)
             guard loaded.count > items.count else { return }
             let existing = Set(items.map(\.id))
-            let missing = loaded.filter { !existing.contains($0.id) }
+            let missing = loaded.filter { !existing.contains($0.id) && !deletedIDTombstones.contains($0.id) }
             guard !missing.isEmpty else { return }
             items = ClipboardHistoryOrdering.mergeMissingByPinAndTimestamp(existing: items, missing: missing)
             rebuildItemIndexes()
@@ -685,10 +701,12 @@ class ClipboardManager: ObservableObject {
         do {
             let deleted = try historyStore.deleteUnpinned()
             totalStoredCount = items.count
-            if deleted.isEmpty && !plan.removedIDs.isEmpty {
-                persistDeletedIDsIncrementally(plan.removedIDs)
+            persistDeletedIDsIncrementally(plan.removedIDs.subtracting(deleted))
+            if historyStore is SQLiteHistoryStore {
+                deletedIDTombstones.subtract(deleted)
+            } else {
+                deletedIDTombstones.formUnion(deleted)
             }
-            deletedIDTombstones.formUnion(deleted)
             embeddings.remove(deleted.union(plan.removedIDs))
         } catch {
             logger.error("Failed to clear unpinned history: \(error.localizedDescription)")
@@ -717,14 +735,19 @@ class ClipboardManager: ObservableObject {
         guard var edited = resolveItemIncludingColdStorage(id: item.id) else { return nil }
         edited.content = newContent
         edited.rtfData = nil
+        embeddings.remove([edited.id])
         if let index = indexForItem(id: item.id) {
             items[index] = edited
             updateIndexedItem(edited, at: index)
+            persistItemIncrementally(edited, indexText: true)
         } else {
             historyIndex.setItem(edited)
+            persistence.upsert(edited) { [weak self, text = edited.text] id, persisted in
+                guard let self, let current = self.item(byID: id), current.text == text else { return }
+                self.embeddings.schedule(current, in: self.historyStore)
+                if persisted && self.indexForItem(id: id) == nil { self.removeIDsFromIndexes([id]) }
+            }
         }
-        embeddings.remove([edited.id])
-        persistItemIncrementally(edited, indexText: true)
         SpotlightIndexService.shared.indexItem(edited)
         noteHistoryMutation()
         return edited
@@ -758,7 +781,8 @@ class ClipboardManager: ObservableObject {
             itemByID: itemByID,
             embeddingCache: embeddings.vectors,
             deletedIDs: deletedIDTombstones,
-            store: historyStore
+            store: historyStore,
+            pendingUseCounts: persistence.pendingUseCounts
         )
     }
 
@@ -770,7 +794,8 @@ class ClipboardManager: ObservableObject {
     private func resolveItemIncludingColdStorage(id: UUID) -> ClipboardItem? {
         if deletedIDTombstones.contains(id) { return nil }
         if let item = itemByID[id] { return item }
-        guard let loaded = try? historyStore.loadItem(id: id) else { return nil }
+        guard var loaded = try? historyStore.loadItem(id: id) else { return nil }
+        if let count = persistence.pendingUseCount(for: id) { loaded.useCount = max(count, loaded.useCount) }
         if deletedIDTombstones.contains(id) { return nil }
         historyIndex.setItem(loaded)
         return loaded
@@ -831,13 +856,13 @@ class ClipboardManager: ObservableObject {
     }
 
     func flushPendingWrites() {
-        applyPendingUseCountsToItems()
         persistence.flushAll(items: items)
     }
 
     private var pendingMemoryRelease: Task<Void, Never>?
 
     func releaseUnusedMemory() {
+        deletionsSinceMemoryRelease = 0
         pendingMemoryRelease?.cancel()
         let store = historyStore as? SQLiteHistoryStore
         pendingMemoryRelease = Task.detached(priority: .utility) {
@@ -855,30 +880,28 @@ class ClipboardManager: ObservableObject {
     
     private func saveItems(immediately: Bool = false) {
         trimToLimit()
-        applyPendingUseCountsToItems()
         persistence.scheduleSnapshot(items, immediately: immediately)
     }
     
     private func scheduleUsagePersist() {
-        applyPendingUseCountsToItems()
         persistence.scheduleUsageSnapshot(items)
     }
     
     private func trimToLimit(afterInsertion: Bool = false) {
         if maxHistoryCount > 0 {
-            if let trimmed = ClipboardHistoryOrdering.trimUnpinnedInMemory(
-                items,
-                maxHistoryCount: maxHistoryCount,
-                pinnedCount: cachedPinnedCount
-            ) {
-                let removedIDs = Set(trimmed.removed.map(\.id))
-                items = trimmed.items
+            let limit = max(maxHistoryCount, cachedPinnedCount)
+            if items.count > limit {
+                let removed = Array(items[limit...])
+                let removedIDs = Set(removed.map(\.id))
+                items.removeLast(removed.count)
                 removeIDsFromIndexes(removedIDs)
-                imageManager.removeImages(for: trimmed.removed, keeping: items, history: historyStore, background: true)
+                ocrQueue?.remove(ids: removedIDs)
+                deletedIDTombstones.formUnion(removedIDs)
+                totalStoredCount = max(0, totalStoredCount - removed.count)
+                imageManager.removeImages(for: removed, keeping: items, history: historyStore, background: true)
                 persistDeletedIDsIncrementally(removedIDs)
-                recomputePinnedCount()
             }
-            if !afterInsertion || totalStoredCount >= maxHistoryCount { scheduleColdTrim() }
+            if !afterInsertion || totalStoredCount >= limit { scheduleColdTrim() }
         }
         guard afterInsertion else {
             enforceHotWindowInMemory()
@@ -974,7 +997,10 @@ class ClipboardManager: ObservableObject {
 
     private func finishColdDeletions(_ ids: Set<UUID>) {
         guard !ids.isEmpty else { return }
-        deletedIDTombstones.formUnion(ids)
+        if !(historyStore is SQLiteHistoryStore) { deletedIDTombstones.formUnion(ids) }
+        for id in ids where itemByID[id] != nil && indexForItem(id: id) == nil {
+            removeIDsFromIndexes([id])
+        }
         totalStoredCount = max(0, totalStoredCount - ids.count)
         SpotlightIndexService.shared.deindexItems(ids: ids)
         ocrQueue?.remove(ids: ids)
@@ -995,6 +1021,7 @@ class ClipboardManager: ObservableObject {
             seenIncoming.insert(item.id).inserted
                 && !existingIDs.contains(item.id)
                 && !deletedIDTombstones.contains(item.id)
+                && (historyStore as? SQLiteHistoryStore)?.wasDeleted(item.id) != true
         }
         guard !fresh.isEmpty else { return }
         items = ClipboardHistoryOrdering.mergeFetched(

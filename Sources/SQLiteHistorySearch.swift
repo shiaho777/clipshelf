@@ -9,6 +9,7 @@ extension SQLiteHistoryStore {
               let db = connection else { throw StoreError.databaseNotOpen }
         sqlite3_busy_timeout(db, 1000)
         sqlite3_exec(db, "PRAGMA cache_size=-512", nil, nil, nil)
+        sqlite3_exec(db, "PRAGMA mmap_size=67108864", nil, nil, nil)
         sqlite3_progress_handler(db, 1000, { _ in Task.isCancelled ? 1 : 0 }, nil)
         return try body(db)
     }
@@ -43,13 +44,33 @@ extension SQLiteHistoryStore {
     }
 
     func visitSearchCandidates(excluding ids: Set<UUID>, _ visit: (ClipboardItem) -> Bool) throws {
+        try visitSearchCandidates(excluding: ids, rankingFor: nil, visit)
+    }
+
+    func visitSearchCandidates(
+        excluding ids: Set<UUID>, rankingFor query: FuzzySearch.ParsedQuery?,
+        _ visit: (ClipboardItem) -> Bool
+    ) throws {
         try withSearchDatabase { db in
+            let type = query?.typeFilter
+            let columns: String
+            if let query {
+                let source = query.appFilter == nil ? "NULL, NULL" : "source_bundle_id, source_app_name"
+                columns = """
+                id, content, NULL, type, NULL, NULL, NULL, NULL, NULL, ocr_text, \(source),
+                NULL, expires_at, content_enc, NULL, is_enc, NULL
+                """
+            } else {
+                columns = """
+                id, content, NULL, type, timestamp, is_pinned, use_count, image_hash, image_file_name,
+                ocr_text, source_bundle_id, source_app_name, is_sensitive, expires_at, content_enc,
+                NULL, is_enc, is_screenshot
+                """
+            }
             let sql = """
-            SELECT id, content, NULL, type, timestamp, is_pinned, use_count, image_hash, image_file_name,
-                   ocr_text, source_bundle_id, source_app_name, is_sensitive, expires_at, content_enc,
-                   NULL, is_enc, is_screenshot
+            SELECT \(columns)
             FROM clipboard_items
-            WHERE expires_at IS NULL OR expires_at > ?
+            WHERE (expires_at IS NULL OR expires_at > ?) \(type == nil ? "" : "AND type = ?")
             ORDER BY is_pinned DESC, timestamp DESC, rowid ASC
             """
             var statement: OpaquePointer?
@@ -58,6 +79,7 @@ extension SQLiteHistoryStore {
             }
             defer { sqlite3_finalize(stmt) }
             sqlite3_bind_double(stmt, 1, Date.timeIntervalSinceReferenceDate)
+            if let type { sqlite3_bind_text(stmt, 2, type.rawValue, -1, SQLITE_TRANSIENT_DESTRUCTOR) }
             while !Task.isCancelled {
                 let status = sqlite3_step(stmt)
                 if status == SQLITE_DONE || Task.isCancelled { break }

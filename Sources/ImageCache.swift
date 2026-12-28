@@ -11,7 +11,16 @@ class ImageCache {
     private let thumbnailDataCache = NSCache<NSString, NSData>()
     private let sharedDataCache = NSCache<NSString, NSData>()
     private let lock = NSLock()
-    private var thumbnailKeysByFileName: [String: Set<String>] = [:]
+    private var thumbnailSizes: Set<Int> = []
+    private var thumbnailGeneration: UInt64 = 0
+    private var thumbnailLoads: [String: ThumbnailLoad] = [:]
+
+    private final class ThumbnailLoad {
+        let done = DispatchGroup()
+        var data: Data?
+
+        init() { done.enter() }
+    }
     private var thumbnailDiskCacheDirectory: URL?
     private var memoryPressureSource: DispatchSourceMemoryPressure?
     
@@ -50,11 +59,12 @@ class ImageCache {
     func clearAll() {
         itemCache.removeAllObjects()
         sharedFileCache.removeAllObjects()
-        thumbnailCache.removeAllObjects()
-        thumbnailDataCache.removeAllObjects()
         sharedDataCache.removeAllObjects()
         lock.withLock {
-            thumbnailKeysByFileName.removeAll()
+            thumbnailGeneration &+= 1
+            thumbnailSizes.removeAll()
+            thumbnailCache.removeAllObjects()
+            thumbnailDataCache.removeAllObjects()
         }
     }
 
@@ -112,25 +122,53 @@ class ImageCache {
                 kCGImageSourceThumbnailMaxPixelSize: maxPixelSize
               ] as CFDictionary) else { return nil }
         let image = NSImage(cgImage: cgImage, size: NSSize(width: cgImage.width, height: cgImage.height))
-        thumbnailCache.setObject(image, forKey: cacheKey, cost: cgImage.bytesPerRow * cgImage.height)
-        _ = lock.withLock {
-            thumbnailKeysByFileName[fileName, default: []].insert(cacheKey as String)
+        lock.withLock {
+            thumbnailSizes.insert(maxPixelSize)
+            thumbnailCache.setObject(image, forKey: cacheKey, cost: cgImage.bytesPerRow * cgImage.height)
         }
         return image
     }
 
     func thumbnailData(for fileName: String, maxPixelSize: Int, dataLoader: () -> Data?) -> Data? {
-        let cacheKey = "\(fileName)#thumb#\(maxPixelSize)" as NSString
+        let key = "\(fileName)#thumb#\(maxPixelSize)"
+        let cacheKey = key as NSString
         if let cached = thumbnailDataCache.object(forKey: cacheKey) {
             return Data(referencing: cached)
         }
-        if let diskData = loadThumbnailDataFromDisk(fileName: fileName, maxPixelSize: maxPixelSize) {
-            thumbnailDataCache.setObject(diskData as NSData, forKey: cacheKey, cost: diskData.count)
-            _ = lock.withLock {
-                thumbnailKeysByFileName[fileName, default: []].insert(cacheKey as String)
-            }
-            return diskData
+        let (load, owner, generation) = lock.withLock {
+            if let pending = thumbnailLoads[key] { return (pending, false, thumbnailGeneration) }
+            let load = ThumbnailLoad()
+            thumbnailLoads[key] = load
+            return (load, true, thumbnailGeneration)
         }
+        guard owner else {
+            load.done.wait()
+            return load.data ?? makeThumbnailData(maxPixelSize: maxPixelSize, dataLoader: dataLoader)
+        }
+        defer {
+            lock.withLock { thumbnailLoads[key] = nil }
+            load.done.leave()
+        }
+        if let cached = thumbnailDataCache.object(forKey: cacheKey) {
+            load.data = Data(referencing: cached)
+            return load.data
+        }
+        let diskData = loadThumbnailDataFromDisk(fileName: fileName, maxPixelSize: maxPixelSize)
+        guard let result = diskData ?? makeThumbnailData(maxPixelSize: maxPixelSize, dataLoader: dataLoader) else {
+            return nil
+        }
+        load.data = result
+        let shouldSave = lock.withLock {
+            guard thumbnailGeneration == generation else { return false }
+            thumbnailSizes.insert(maxPixelSize)
+            thumbnailDataCache.setObject(result as NSData, forKey: cacheKey, cost: result.count)
+            return diskData == nil
+        }
+        if shouldSave { saveThumbnailDataToDisk(result, fileName: fileName, maxPixelSize: maxPixelSize) }
+        return result
+    }
+
+    private func makeThumbnailData(maxPixelSize: Int, dataLoader: () -> Data?) -> Data? {
         guard let data = dataLoader(),
               let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
               let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, [
@@ -145,13 +183,7 @@ class ImageCache {
         }
         CGImageDestinationAddImage(destination, cgImage, nil)
         guard CGImageDestinationFinalize(destination) else { return nil }
-        let result = output as Data
-        thumbnailDataCache.setObject(result as NSData, forKey: cacheKey, cost: result.count)
-        saveThumbnailDataToDisk(result, fileName: fileName, maxPixelSize: maxPixelSize)
-        _ = lock.withLock {
-            thumbnailKeysByFileName[fileName, default: []].insert(cacheKey as String)
-        }
-        return result
+        return output as Data
     }
 
     func cachedThumbnail(for fileName: String, maxPixelSize: Int) -> NSImage? {
@@ -216,10 +248,13 @@ class ImageCache {
         let key = fileName as NSString
         sharedFileCache.removeObject(forKey: key)
         sharedDataCache.removeObject(forKey: key)
-        let thumbnailKeys = lock.withLock { thumbnailKeysByFileName.removeValue(forKey: fileName) ?? [] }
-        for key in thumbnailKeys {
-            thumbnailCache.removeObject(forKey: key as NSString)
-            thumbnailDataCache.removeObject(forKey: key as NSString)
+        lock.withLock {
+            thumbnailGeneration &+= 1
+            for size in thumbnailSizes {
+                let key = "\(fileName)#thumb#\(size)" as NSString
+                thumbnailCache.removeObject(forKey: key)
+                thumbnailDataCache.removeObject(forKey: key)
+            }
         }
         if let root = lock.withLock({ thumbnailDiskCacheDirectory }) {
             try? FileManager.default.removeItem(at: root.appendingPathComponent(Self.diskKey(for: fileName), isDirectory: true))

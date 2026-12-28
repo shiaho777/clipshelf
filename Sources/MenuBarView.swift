@@ -261,7 +261,7 @@ struct MenuBarView: View {
     @ViewBuilder
     private func historyList() -> some View {
         LazyVStack(spacing: 2) {
-            ForEach(Array(filteredItems.enumerated()), id: \.element.id) { index, item in
+            ForEach(IndexedClipboardItems(items: filteredItems), id: \.element.id) { index, item in
                 HistoryRowSlot {
                     historyRow(index: index, item: item)
                 }

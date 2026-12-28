@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.3.8] - 2026-12-29
+
+### Changed
+- Repeated copies update only affected history positions. Copying an older result updates its usage count without keeping the full record in memory. The total stays accurate when history reaches its limit.
+- Search reuses matching terms and skips impossible matches earlier. Thumbnail requests for the same image share work, and a late thumbnail cannot repopulate a cache cleared when the panel closed.
+- Session deletion markers prevent delayed saves from restoring removed items. Consumed queue entries are released promptly, and idle cleanup reclaims unused database pages.
+
 ## [1.3.7] - 2026-12-29
 
 ### Changed
