@@ -516,6 +516,7 @@ final class SQLiteHistoryStore: ClipboardHistoryStore, @unchecked Sendable {
             exec("PRAGMA synchronous=NORMAL")
             exec("PRAGMA busy_timeout=5000")
             exec("PRAGMA cache_size=-1024")
+            exec("PRAGMA cache_spill=256")
         }
     }
 
@@ -650,13 +651,33 @@ final class SQLiteHistoryStore: ClipboardHistoryStore, @unchecked Sendable {
         }
     }
 
-    private func insertItemsPrepared(_ items: [ClipboardItem]) -> (allStepsOK: Bool, writtenIDs: Set<UUID>) {
+    func insertImportedItems(_ items: [ClipboardItem]) throws -> [ClipboardItem] {
+        try withDatabaseLock {
+            guard let db else { throw StoreError.databaseNotOpen }
+            let eligible = items.filter { !deletedIDs.contains($0.id) }
+            guard !eligible.isEmpty else { return [] }
+            guard exec("BEGIN IMMEDIATE") else { throw StoreError.queryFailed(String(cString: sqlite3_errmsg(db))) }
+            let result = insertItemsPrepared(eligible, insertOnly: true)
+            guard result.allStepsOK, exec("COMMIT") else {
+                let message = String(cString: sqlite3_errmsg(db))
+                exec("ROLLBACK")
+                throw StoreError.queryFailed(message)
+            }
+            return eligible.filter { result.writtenIDs.contains($0.id) }
+        }
+    }
+
+    private func insertItemsPrepared(_ items: [ClipboardItem], insertOnly: Bool = false) -> (allStepsOK: Bool, writtenIDs: Set<UUID>) {
         guard let db else { return (false, []) }
         let sql = """
         INSERT INTO clipboard_items
         (id, content, rtf_data, type, timestamp, is_pinned, use_count, image_hash, image_file_name, ocr_text, source_bundle_id, source_app_name, is_sensitive, expires_at, content_enc, rtf_enc, is_enc, is_screenshot)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """
+        let conflict = insertOnly ? "ON CONFLICT(id) DO NOTHING" : """
         ON CONFLICT(id) DO UPDATE SET
+        embedding = CASE WHEN content IS excluded.content AND excluded.is_sensitive = 0
+                         AND excluded.type != 'image' THEN embedding ELSE NULL END,
         content = excluded.content,
         rtf_data = excluded.rtf_data,
         type = excluded.type,
@@ -675,12 +696,13 @@ final class SQLiteHistoryStore: ClipboardHistoryStore, @unchecked Sendable {
         is_enc = excluded.is_enc,
         is_screenshot = excluded.is_screenshot
         """
-        guard let stmt = cachedStatement(sql) else { return (false, []) }
+        guard let stmt = cachedStatement(sql + " " + conflict) else { return (false, []) }
         defer { sqlite3_reset(stmt); sqlite3_clear_bindings(stmt) }
         var written: Set<UUID> = []
         for item in items {
             guard bindItem(item, to: stmt) else {
                 logger.error("Refusing to persist sensitive item \(item.id.uuidString) without encryption — skipped")
+                if insertOnly { return (false, []) }
                 continue
             }
             if sqlite3_step(stmt) != SQLITE_DONE {
@@ -689,7 +711,7 @@ final class SQLiteHistoryStore: ClipboardHistoryStore, @unchecked Sendable {
                 sqlite3_clear_bindings(stmt)
                 return (false, written)
             }
-            written.insert(item.id)
+            if sqlite3_changes(db) > 0 { written.insert(item.id) }
             sqlite3_reset(stmt)
             sqlite3_clear_bindings(stmt)
         }
@@ -782,14 +804,25 @@ final class SQLiteHistoryStore: ClipboardHistoryStore, @unchecked Sendable {
         return Int(sqlite3_column_int64(stmt, 0))
     }
 
-    func saveEmbedding(_ vector: [Float32], for id: UUID) {
+    @discardableResult
+    func saveEmbedding(_ vector: [Float32], for id: UUID, matching content: String? = nil) -> Bool {
         withDatabaseLock {
-            let data = SemanticSearchService.float32ArrayToData(vector)
-            let sql = "UPDATE clipboard_items SET embedding = ? WHERE id = ?"
-            execBind(sql) { stmt in
-                data.withUnsafeBytes { sqlite3_bind_blob(stmt, 1, $0.baseAddress, Int32($0.count), SQLITE_TRANSIENT_DESTRUCTOR) }
-                sqlite3_bind_text(stmt, 2, id.uuidString, -1, SQLITE_TRANSIENT_DESTRUCTOR)
+            guard let db, !vector.isEmpty else { return false }
+            let sql = """
+            UPDATE clipboard_items SET embedding = ? WHERE id = ? AND is_sensitive = 0
+            AND type != 'image' AND (?3 IS NULL OR content = ?3)
+            """
+            guard let stmt = cachedStatement(sql) else { return false }
+            defer {
+                sqlite3_reset(stmt)
+                sqlite3_clear_bindings(stmt)
             }
+            _ = vector.withUnsafeBytes {
+                sqlite3_bind_blob(stmt, 1, $0.baseAddress, Int32($0.count), SQLITE_TRANSIENT_DESTRUCTOR)
+            }
+            sqlite3_bind_text(stmt, 2, id.uuidString, -1, SQLITE_TRANSIENT_DESTRUCTOR)
+            bindOptionalText(stmt, 3, content)
+            return sqlite3_step(stmt) == SQLITE_DONE && sqlite3_changes(db) == 1
         }
     }
 

@@ -2,6 +2,17 @@ import XCTest
 @testable import ClipShelf
 
 final class PersistenceSchedulerTests: XCTestCase {
+    func testExportBarrierFlushesOnlyTheLatestPendingValueOnce() {
+        var writes = [Int]()
+        let scheduler = PersistenceScheduler<Int>(debounce: 60) { writes.append($0) }
+        scheduler.schedule(1)
+        scheduler.schedule(2)
+        scheduler.flushPending()
+        scheduler.flushPending()
+        XCTAssertFalse(scheduler.hasPending)
+        XCTAssertEqual(writes, [2])
+    }
+
 
     private final class Snapshot {}
 

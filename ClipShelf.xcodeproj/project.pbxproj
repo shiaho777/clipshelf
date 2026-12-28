@@ -60,6 +60,7 @@
 		5E045F6FD9993AC5663E385C /* EncryptionServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20E82627B46C269319FB8D4C /* EncryptionServiceTests.swift */; };
 		6037AECCACFF541D57C38A52 /* UpdateSectionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 82D887A26589EE6F7DA7995F /* UpdateSectionView.swift */; };
 		621753D8C9DEC0A54AE436EB /* UpdateCheckerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4EDED82876293C0A08CA30B /* UpdateCheckerTests.swift */; };
+		63F61CCEF664D402C84BDD3D /* HistoryExport.swift in Sources */ = {isa = PBXBuildFile; fileRef = EF1D9ADB7748E16A759B9700 /* HistoryExport.swift */; };
 		68B64733A327A46B20A9FDEE /* CodeHighlighter.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1824BB30DD0933F033874C7 /* CodeHighlighter.swift */; };
 		69D17C987B9B4946AC5017A8 /* ClipboardHistoryIndex.swift in Sources */ = {isa = PBXBuildFile; fileRef = E471B4CE601168189E97FB78 /* ClipboardHistoryIndex.swift */; };
 		6BA6B49680B5A5D00649F812 /* ClipboardMonitorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F91D8401188982B27B20E54E /* ClipboardMonitorTests.swift */; };
@@ -278,6 +279,7 @@
 		E4EDED82876293C0A08CA30B /* UpdateCheckerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UpdateCheckerTests.swift; sourceTree = "<group>"; };
 		EA709BA587D931C3EEBF85D0 /* BatchD3FixesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BatchD3FixesTests.swift; sourceTree = "<group>"; };
 		EEC50EE6C21F971AC57306B5 /* EncryptionService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EncryptionService.swift; sourceTree = "<group>"; };
+		EF1D9ADB7748E16A759B9700 /* HistoryExport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryExport.swift; sourceTree = "<group>"; };
 		F088AA777999FE8DA9081083 /* ScriptRuleRunnerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScriptRuleRunnerTests.swift; sourceTree = "<group>"; };
 		F17D30EE390A13F652A3A1E5 /* QuickPastePanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuickPastePanel.swift; sourceTree = "<group>"; };
 		F675DDDC28ABEF9F37401198 /* OnboardingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingView.swift; sourceTree = "<group>"; };
@@ -354,6 +356,7 @@
 				D6393ECC023089A48EDC88DB /* DiffViewerSheet.swift */,
 				EEC50EE6C21F971AC57306B5 /* EncryptionService.swift */,
 				7E3B48BCA9F2D0A8CBBFBC31 /* FuzzySearch.swift */,
+				EF1D9ADB7748E16A759B9700 /* HistoryExport.swift */,
 				5B785B879897D1A17039E691 /* HotKeyManager.swift */,
 				02C3076EFCF6BC0A12948F74 /* HotKeyStore.swift */,
 				38FAA1210CBA342A16894328 /* ImageCache.swift */,
@@ -677,6 +680,7 @@
 				966A1B9F8E923BE2AB820EA4 /* DiffViewerSheet.swift in Sources */,
 				937F62B720F973F1E68BBB0B /* EncryptionService.swift in Sources */,
 				CB74316DE12092382D273C3B /* FuzzySearch.swift in Sources */,
+				63F61CCEF664D402C84BDD3D /* HistoryExport.swift in Sources */,
 				0192C5775F6C6D7340736946 /* HotKeyManager.swift in Sources */,
 				AF005DD60592646D6A5A2ED5 /* HotKeyStore.swift in Sources */,
 				365C8D3B9F65DC78D03928F2 /* ImageCache.swift in Sources */,
@@ -760,7 +764,7 @@
 					"@executable_path/../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 13.0;
-				MARKETING_VERSION = 1.3.6;
+				MARKETING_VERSION = 1.3.7;
 				PRODUCT_BUNDLE_IDENTIFIER = com.nicebro.ClipShelf;
 				PRODUCT_NAME = ClipShelf;
 				SDKROOT = macosx;
@@ -783,7 +787,7 @@
 					"@executable_path/../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 13.0;
-				MARKETING_VERSION = 1.3.6;
+				MARKETING_VERSION = 1.3.7;
 				PRODUCT_BUNDLE_IDENTIFIER = com.nicebro.ClipShelf;
 				PRODUCT_NAME = ClipShelf;
 				SDKROOT = macosx;

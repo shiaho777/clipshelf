@@ -48,6 +48,38 @@ final class ClipboardManagerTests: XCTestCase {
         XCTFail("Timed out waiting for OCR completion", file: file, line: line)
     }
 
+    func testHistoryMergeRetainsColdRowsAndLimitsResidentItems() async throws {
+        let records = (0..<520).map { number in
+            ClipboardItem(content: "archived \(number)", type: .text, timestamp: Date(timeIntervalSince1970: Double(number)))
+        }
+        historyStore.seed(records)
+        let manager = makeManager()
+        manager.hotWindowCount = 500
+        let url = tempDir.appendingPathComponent("merge.csb")
+        let service = DataPortService(storageDirectory: tempDir, historyStore: historyStore, imageStore: imageStore)
+        let conflict = ClipboardItem(id: records[1].id, content: "different", type: .text)
+        let incoming = ClipboardItem(content: "new arrival", type: .text, isPinned: true)
+        try service.exportCompactBackup(to: url, items: [
+            conflict, incoming, ClipboardItem(content: records[0].content, type: .text)
+        ])
+        try await manager.importHistory(.backup, from: url)
+        XCTAssertEqual(try historyStore.itemCount(), 521)
+        XCTAssertEqual(manager.items.count, 500)
+        XCTAssertEqual(manager.items.first?.id, incoming.id)
+        XCTAssertEqual(try historyStore.loadItem(id: records[1].id)?.content, records[1].content)
+        XCTAssertTrue(manager.search("archived 0").contains { $0.id == records[0].id })
+        XCTAssertFalse(manager.isTransferringHistory)
+    }
+
+    func testExportWaitsForPendingItemsAndReadsTheWholeStoredHistory() async throws {
+        let manager = makeManager()
+        let latest = manager.addTextItem(content: "newly entered")
+        let url = tempDir.appendingPathComponent("export.csv")
+        try await manager.exportHistory(.csv, to: url)
+        XCTAssertTrue(try String(contentsOf: url, encoding: .utf8).contains(latest.content))
+        XCTAssertFalse(manager.isTransferringHistory)
+    }
+
     func testAddTextItem() {
         let mgr = makeManager()
         mgr.addTextItem(content: "hello")

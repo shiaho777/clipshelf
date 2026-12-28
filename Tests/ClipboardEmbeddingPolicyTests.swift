@@ -70,6 +70,37 @@ final class ClipboardEmbeddingPolicyTests: XCTestCase {
         }
     }
 
+    @MainActor
+    func testRemovingBacklogCancelsWorkAndDoesNotRepublishOldVectors() async throws {
+        guard SemanticSearchService.shared.isAvailable else { throw XCTSkip("System embeddings unavailable") }
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = SQLiteHistoryStore(storageDirectory: directory)
+        let cache = ClipboardEmbeddingCache()
+        var first = ClipboardItem(content: String(repeating: "long entry ", count: 2048), type: .text)
+        try store.upsertItem(first)
+        cache.schedule(first, in: store)
+        for i in 0..<300 {
+            let entry = ClipboardItem(content: "discarded \(i)", type: .text)
+            cache.schedule(entry, in: store)
+            cache.schedule(entry, in: store)
+        }
+        XCTAssertEqual(cache.pendingCount, 301)
+        cache.retainOnly([])
+        XCTAssertLessThanOrEqual(cache.pendingCount, 1)
+        first.content = "updated text"
+        try store.upsertItem(first)
+        cache.schedule(first, in: store)
+        for _ in 0..<300 where cache.pendingCount != 0 {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertEqual(cache.pendingCount, 0)
+        XCTAssertEqual(Set(cache.vectors.keys), [first.id])
+        XCTAssertEqual(cache.vectors[first.id], store.loadEmbeddings()[first.id])
+        cache.remove([first.id])
+        XCTAssertTrue(cache.vectors.isEmpty)
+    }
+
     func testStartupWarmItemsRespectsLimit() {
         let items = (0..<10).map { ClipboardItem(content: "\($0)", type: .text) }
         XCTAssertEqual(ClipboardEmbeddingPolicy.startupWarmItems(from: items, limit: 3).map(\.content), ["0", "1", "2"])

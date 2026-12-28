@@ -13,6 +13,35 @@ extension SQLiteHistoryStore {
         return try body(db)
     }
 
+    func visitExportItems(includeRichText: Bool, _ visit: (ClipboardItem) throws -> Void) throws {
+        try withSearchDatabase { db in
+            let sql = """
+            SELECT id, content, \(includeRichText ? "rtf_data" : "NULL"), type, timestamp, is_pinned,
+                   use_count, image_hash, image_file_name, ocr_text, source_bundle_id, source_app_name,
+                   is_sensitive, expires_at, NULL, NULL, is_enc, is_screenshot
+            FROM clipboard_items
+            WHERE is_sensitive = 0 AND is_enc = 0
+            ORDER BY is_pinned DESC, timestamp DESC, rowid ASC
+            """
+            var statement: OpaquePointer?
+            guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let stmt = statement else {
+                throw StoreError.queryFailed(String(cString: sqlite3_errmsg(db)))
+            }
+            defer { sqlite3_finalize(stmt) }
+            while true {
+                try Task.checkCancellation()
+                let status = sqlite3_step(stmt)
+                if status == SQLITE_DONE { return }
+                guard status == SQLITE_ROW else { throw StoreError.queryFailed(String(cString: sqlite3_errmsg(db))) }
+                try autoreleasepool {
+                    guard let raw = columnText(stmt, 0), let id = UUID(uuidString: raw),
+                          let item = readRow(stmt, knownID: id) else { throw DataPortError.invalidArchive }
+                    try visit(item)
+                }
+            }
+        }
+    }
+
     func visitSearchCandidates(excluding ids: Set<UUID>, _ visit: (ClipboardItem) -> Bool) throws {
         try withSearchDatabase { db in
             let sql = """

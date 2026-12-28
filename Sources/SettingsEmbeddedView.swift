@@ -265,16 +265,6 @@ struct SettingsDataSectionPanel: View {
     @State private var importExportError: String?
     @AppStorage("settings.exportFormat") private var exportFormat = 3
 
-    private static let storageDirectory: URL = AppStoragePaths.defaultStorageDirectory()
-
-    private func makeDataPortService() -> DataPortService {
-        DataPortService(
-            storageDirectory: Self.storageDirectory,
-            historyStore: SQLiteHistoryStore(storageDirectory: Self.storageDirectory),
-            imageStore: FileClipboardImageStore(storageDirectory: Self.storageDirectory)
-        )
-    }
-
     var body: some View {
         SettingsSectionStack(isInPanel: true) {
             SettingsCard(title: lang.l("settings.export")) {
@@ -288,6 +278,8 @@ struct SettingsDataSectionPanel: View {
                     .labelsHidden()
                 }
                 filledButton(lang.l("settings.export")) { exportData() }
+                    .disabled(clipboardManager.isTransferringHistory)
+                if clipboardManager.isExporting { ProgressView().controlSize(.small) }
                 if showExportSuccess {
                     captionText(lang.l("settings.exportSuccess"))
                 }
@@ -297,8 +289,12 @@ struct SettingsDataSectionPanel: View {
             }
             SettingsCard(title: lang.l("settings.import")) {
                 filledButton(lang.l("settings.import")) { importData() }
+                    .disabled(clipboardManager.isTransferringHistory)
                 filledButton(lang.l("settings.importMaccy")) { importFromMaccy() }
+                    .disabled(clipboardManager.isTransferringHistory)
                 filledButton(lang.l("settings.importAlfred")) { importFromAlfred() }
+                    .disabled(clipboardManager.isTransferringHistory)
+                if clipboardManager.isImporting { ProgressView().controlSize(.small) }
                 if showImportSuccess {
                     captionText(lang.l("settings.importSuccess"))
                 }
@@ -329,48 +325,34 @@ struct SettingsDataSectionPanel: View {
     }
 
     private func exportData() {
-        let service = makeDataPortService()
-        switch exportFormat {
-        case 1:
-            let panel = NSSavePanel()
-            panel.allowedContentTypes = [.commaSeparatedText]
-            panel.nameFieldStringValue = "ClipboardHistory.csv"
-            guard panel.runModal() == .OK, let url = panel.url else { return }
+        let format = HistoryExportFormat(rawValue: exportFormat) ?? .compact
+        guard let url = format.chooseDestination() else { return }
+        showExportSuccess = false
+        importExportError = nil
+        Task { @MainActor in
             do {
-                try service.exportCSV(to: url, items: clipboardManager.exportableItems())
-                showExportSuccess = true; importExportError = nil
-                DispatchQueue.main.asyncAfter(deadline: .now() + 3) { showExportSuccess = false }
-            } catch { importExportError = error.localizedDescription }
-        case 2:
-            let panel = NSSavePanel()
-            panel.allowedContentTypes = [.init(filenameExtension: "md") ?? .plainText]
-            panel.nameFieldStringValue = "ClipboardHistory.md"
-            guard panel.runModal() == .OK, let url = panel.url else { return }
+                try await clipboardManager.exportHistory(format, to: url)
+                showExportSuccess = true
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
+                showExportSuccess = false
+            } catch {
+                importExportError = error.localizedDescription
+            }
+        }
+    }
+
+    private func startImport(_ source: HistoryImportSource, from url: URL) {
+        showImportSuccess = false
+        importExportError = nil
+        Task { @MainActor in
             do {
-                try service.exportMarkdown(to: url, items: clipboardManager.exportableItems())
-                showExportSuccess = true; importExportError = nil
-                DispatchQueue.main.asyncAfter(deadline: .now() + 3) { showExportSuccess = false }
-            } catch { importExportError = error.localizedDescription }
-        case 0:
-            let panel = NSSavePanel()
-            panel.allowedContentTypes = [.init(filenameExtension: "clipbackup") ?? .data]
-            panel.nameFieldStringValue = "ClipboardBackup.clipbackup"
-            guard panel.runModal() == .OK, let url = panel.url else { return }
-            do {
-                try service.exportBackup(to: url, items: clipboardManager.exportableItems())
-                showExportSuccess = true; importExportError = nil
-                DispatchQueue.main.asyncAfter(deadline: .now() + 3) { showExportSuccess = false }
-            } catch { importExportError = error.localizedDescription }
-        default:
-            let panel = NSSavePanel()
-            panel.allowedContentTypes = [.init(filenameExtension: "csb") ?? .data]
-            panel.nameFieldStringValue = "ClipboardBackup.csb"
-            guard panel.runModal() == .OK, let url = panel.url else { return }
-            do {
-                try service.exportCompactBackup(to: url, items: clipboardManager.exportableItems())
-                showExportSuccess = true; importExportError = nil
-                DispatchQueue.main.asyncAfter(deadline: .now() + 3) { showExportSuccess = false }
-            } catch { importExportError = error.localizedDescription }
+                try await clipboardManager.importHistory(source, from: url)
+                showImportSuccess = true
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
+                showImportSuccess = false
+            } catch {
+                importExportError = error.localizedDescription
+            }
         }
     }
 
@@ -381,12 +363,7 @@ struct SettingsDataSectionPanel: View {
         panel.allowedContentTypes = [.init(filenameExtension: "sqlite") ?? .data]
         panel.canChooseFiles = true; panel.canChooseDirectories = false
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        do {
-            let merged = try makeDataPortService().importMaccy(from: url, existingItems: clipboardManager.items, mode: .merge)
-            clipboardManager.replaceHistoryForImport(with: merged)
-            showImportSuccess = true; importExportError = nil
-            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { showImportSuccess = false }
-        } catch { importExportError = error.localizedDescription }
+        startImport(.maccy, from: url)
     }
 
     private func importFromAlfred() {
@@ -396,27 +373,14 @@ struct SettingsDataSectionPanel: View {
         panel.allowedContentTypes = [.init(filenameExtension: "alfdb") ?? .data]
         panel.canChooseFiles = true; panel.canChooseDirectories = false
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        do {
-            let merged = try makeDataPortService().importAlfred(from: url, existingItems: clipboardManager.items, mode: .merge)
-            clipboardManager.replaceHistoryForImport(with: merged)
-            showImportSuccess = true; importExportError = nil
-            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { showImportSuccess = false }
-        } catch { importExportError = error.localizedDescription }
+        startImport(.alfred, from: url)
     }
 
     private func importData() {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.init(filenameExtension: "csb") ?? .data, .init(filenameExtension: "clipbackup") ?? .data]
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        do {
-            let merged = try makeDataPortService().importBackup(from: url, existingItems: clipboardManager.items, mode: .merge)
-            clipboardManager.replaceHistoryForImport(with: merged)
-            showImportSuccess = true
-            importExportError = nil
-            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { showImportSuccess = false }
-        } catch {
-            importExportError = error.localizedDescription
-        }
+        startImport(.backup, from: url)
     }
 }
 

@@ -8,7 +8,6 @@ final class SemanticSearchService {
 
     private let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "ClipShelf",
                                 category: "SemanticSearch")
-    private static let queue = DispatchQueue(label: "SemanticSearch.embedding", qos: .utility)
 
     private let modelLock = NSLock()
     private let sentenceModel: NLEmbedding?
@@ -60,31 +59,6 @@ final class SemanticSearchService {
             return averageWordEmbedding(text: text, model: model)
         }
         return nil
-    }
-
-    static func scheduleEmbeddingBatch(
-        _ candidates: [(id: UUID, content: ClipboardText)],
-        store: SQLiteHistoryStore,
-        onNewEmbeddings: @escaping ([UUID: [Float32]]) -> Void
-    ) {
-        guard !candidates.isEmpty else { return }
-        queue.async {
-            let service = SemanticSearchService.shared
-            guard service.isAvailable else { return }
-            var fresh: [UUID: [Float32]] = [:]
-            for item in candidates {
-                guard let vector = autoreleasepool(invoking: { service.computeEmbedding(for: item.content.value) }) else { continue }
-                store.saveEmbedding(vector, for: item.id)
-                fresh[item.id] = vector
-                if fresh.count == 32 {
-                    DispatchQueue.main.async { [fresh] in onNewEmbeddings(fresh) }
-                    fresh.removeAll()
-                }
-            }
-            if !fresh.isEmpty {
-                DispatchQueue.main.async { [fresh] in onNewEmbeddings(fresh) }
-            }
-        }
     }
 
     func semanticSearch(query: String,

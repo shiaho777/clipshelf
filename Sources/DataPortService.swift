@@ -1,4 +1,5 @@
 import Foundation
+import Compression
 import os
 
 #if canImport(SQLite3)
@@ -42,86 +43,124 @@ enum CompactBackupCodec {
         return Array(head) == magic
     }
 
-    static func encode(items: [ClipboardItem], imageProvider: (String) -> Data?) throws -> Data {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
-        let jsonData = try encoder.encode(items)
-        let compressedJSON = try DataCompression.compress(jsonData)
-
-        var images: [(name: String, data: Data)] = []
-        var seen = Set<String>()
-        for item in items {
-            guard let name = item.imageFileName,
-                  DataPortService.isSafeImageFileName(name),
-                  !seen.contains(name),
-                  let data = imageProvider(name) else { continue }
-            seen.insert(name)
-            images.append((name, data))
-        }
-
-        let manifest = Manifest(
-            version: 1,
-            jsonSize: jsonData.count,
-            images: images.map { Manifest.ImageEntry(name: $0.name, size: $0.data.count) }
-        )
-        let manifestData = try JSONEncoder().encode(manifest)
-        let compressedManifest = try DataCompression.compress(manifestData)
-
-        var out = Data()
-        out.append(contentsOf: magic)
-        appendU32(&out, manifestData.count)
-        appendU32(&out, compressedManifest.count)
-        out.append(compressedManifest)
-        appendU32(&out, compressedJSON.count)
-        out.append(compressedJSON)
-        for image in images {
-            out.append(image.data)
-        }
-        return out
-    }
-
-    static func decode(_ data: Data, imageSink: (String, Data) throws -> Void) throws -> [ClipboardItem] {
-        var cursor = 0
+    static func decode(_ url: URL, imageSink: (String, Data) throws -> Void) throws -> [ClipboardItem] {
+        let file = try FileHandle(forReadingFrom: url)
+        defer { try? file.close() }
+        let length = try file.seekToEnd()
+        try file.seek(toOffset: 0)
         func require(_ count: Int) throws -> Data {
-            guard count >= 0, cursor + count <= data.count else { throw DataPortError.invalidArchive }
-            let slice = data.subdata(in: cursor..<(cursor + count))
-            cursor += count
-            return slice
+            if count == 0 { return Data() }
+            guard count > 0, let bytes = try file.read(upToCount: count), bytes.count == count else {
+                throw DataPortError.invalidArchive
+            }
+            return bytes
         }
         func readU32() throws -> Int {
-            let bytes = try require(4)
-            return bytes.withUnsafeBytes { raw in
-                Int(UInt32(littleEndian: raw.load(as: UInt32.self)))
-            }
+            try require(4).withUnsafeBytes { Int(UInt32(littleEndian: $0.loadUnaligned(as: UInt32.self))) }
         }
-
         guard Array(try require(4)) == magic else { throw DataPortError.invalidArchive }
         let manifestRawSize = try readU32()
-        guard manifestRawSize > 0, manifestRawSize <= maxManifestBytes else { throw DataPortError.invalidArchive }
         let manifestCompressedSize = try readU32()
+        guard (1...maxManifestBytes).contains(manifestRawSize),
+              (1...maxManifestBytes * 2).contains(manifestCompressedSize) else { throw DataPortError.invalidArchive }
         let manifest = try JSONDecoder().decode(Manifest.self, from: DataCompression.decompress(try require(manifestCompressedSize), expectedSize: manifestRawSize))
-        guard manifest.version == 1,
-              manifest.jsonSize > 0, manifest.jsonSize <= maxUncompressedJSONBytes,
+        guard manifest.version == 1, (1...maxUncompressedJSONBytes).contains(manifest.jsonSize),
               manifest.images.count <= maxImageCount else { throw DataPortError.invalidArchive }
 
-        let jsonCompressedSize = try readU32()
-        let jsonData = try DataCompression.decompress(try require(jsonCompressedSize), expectedSize: manifest.jsonSize)
-        let items = try JSONDecoder().decode([ClipboardItem].self, from: jsonData)
-
-        for entry in manifest.images {
-            guard DataPortService.isSafeImageFileName(entry.name),
-                  entry.size >= 0, entry.size <= DataPortService.maxImportedImageBytes else { continue }
-            let imageData = try require(entry.size)
-            try imageSink(entry.name, imageData)
+        var remaining = try readU32()
+        var expectedLength = try file.offset() + UInt64(remaining)
+        for image in manifest.images {
+            guard DataPortService.isSafeImageFileName(image.name),
+                  (0...DataPortService.maxImportedImageBytes).contains(image.size) else { throw DataPortError.invalidArchive }
+            expectedLength += UInt64(image.size)
         }
-        guard cursor == data.count else { throw DataPortError.invalidArchive }
+        guard length == expectedLength else { throw DataPortError.invalidArchive }
+        let input = try InputFilter<Data>(.decompress, using: .lzma) { requested in
+            guard remaining > 0 else { return nil }
+            let count = min(remaining, requested)
+            remaining -= count
+            return try require(count)
+        }
+        let items = try HistoryJSONReader.decode(expectedSize: manifest.jsonSize) {
+            try input.readData(ofLength: 64 * 1024)
+        }
+        guard remaining == 0 else { throw DataPortError.invalidArchive }
+        for image in manifest.images {
+            try autoreleasepool { try imageSink(image.name, require(image.size)) }
+        }
         return items
     }
+}
 
-    private static func appendU32(_ data: inout Data, _ value: Int) {
-        var little = UInt32(truncatingIfNeeded: value).littleEndian
-        withUnsafeBytes(of: &little) { data.append(contentsOf: $0) }
+enum HistoryJSONReader {
+    private enum Phase { case start, first, next, object, separator, done }
+
+    static func decode(expectedSize: Int? = nil, read: () throws -> Data?) throws -> [ClipboardItem] {
+        let decoder = JSONDecoder()
+        var items = [ClipboardItem]()
+        var ids = Set<UUID>()
+        var phase = Phase.start
+        var depth = 0
+        var quoted = false
+        var escaped = false
+        var record = Data()
+        var total = 0
+        while let chunk = try autoreleasepool(invoking: read), !chunk.isEmpty {
+            try Task.checkCancellation()
+            total += chunk.count
+            if let expectedSize, total > expectedSize { throw DataPortError.invalidArchive }
+            try chunk.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) in
+                var start = 0
+                for i in bytes.indices {
+                    let byte = bytes[i]
+                    if phase == .object {
+                        if quoted {
+                            if escaped { escaped = false }
+                            else if byte == 92 { escaped = true }
+                            else if byte == 34 { quoted = false }
+                        } else if byte == 34 {
+                            quoted = true
+                        } else if byte == 123 {
+                            depth += 1
+                        } else if byte == 125 {
+                            depth -= 1
+                            if depth == 0 {
+                                record.append(contentsOf: bytes[start...i])
+                                var item = try autoreleasepool { try decoder.decode(ClipboardItem.self, from: record) }
+                                if ids.insert(item.id).inserted {
+                                    if let name = item.imageFileName, !DataPortService.isSafeImageFileName(name) {
+                                        item.imageFileName = nil
+                                    }
+                                    items.append(item)
+                                }
+                                record.removeAll(keepingCapacity: record.count <= 128 * 1024)
+                                phase = .separator
+                            }
+                        }
+                        continue
+                    }
+                    switch (phase, byte) {
+                    case (_, 9), (_, 10), (_, 13), (_, 32): continue
+                    case (.start, 91): phase = .first
+                    case (.first, 123), (.next, 123):
+                        start = i
+                        depth = 1
+                        phase = .object
+                    case (.separator, 44): phase = .next
+                    case (.first, 93), (.separator, 93): phase = .done
+                    default: throw DataPortError.invalidArchive
+                    }
+                }
+                if phase == .object { record.append(contentsOf: bytes[start...]) }
+            }
+        }
+        guard phase == .done, expectedSize == nil || total == expectedSize else { throw DataPortError.invalidArchive }
+        return items
     }
+}
+
+enum HistoryImportSource: Sendable {
+    case backup, maccy, alfred
 }
 
 enum ImportMode {
@@ -129,18 +168,19 @@ enum ImportMode {
     case replace
 }
 
-final class DataPortService {
+final class DataPortService: Sendable {
     static func isSafeImageFileName(_ name: String) -> Bool {
         !name.isEmpty
             && name != "." && name != ".."
+            && !name.utf8.contains(0)
             && !name.contains("/")
             && !name.contains("\\")
             && !name.hasPrefix("~")
     }
 
     private let storageDirectory: URL
-    private let historyStore: ClipboardHistoryStore
-    private let imageStore: ClipboardImageStore
+    let historyStore: ClipboardHistoryStore
+    let imageStore: ClipboardImageStore
     private let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "ClipShelf", category: "DataPort")
 
     init(storageDirectory: URL, historyStore: ClipboardHistoryStore, imageStore: ClipboardImageStore) {
@@ -151,59 +191,18 @@ final class DataPortService {
 
     static let maxImportedImageBytes = 64 * 1024 * 1024
 
-    func exportBackup(to destinationURL: URL, items: [ClipboardItem]) throws {
-        let items = items.filter { !$0.isSensitive }
-        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("clipbackup-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: tempDir) }
-
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        let historyData = try encoder.encode(items)
-        try historyData.write(to: tempDir.appendingPathComponent("history.json"))
-
-        let imagesDir = tempDir.appendingPathComponent("images")
-        try FileManager.default.createDirectory(at: imagesDir, withIntermediateDirectories: true)
-        for item in items {
-            guard let fileName = item.imageFileName, Self.isSafeImageFileName(fileName) else { continue }
-            if let data = imageStore.imageData(for: fileName) {
-                try data.write(to: imagesDir.appendingPathComponent(fileName))
+    func importBackup(from sourceURL: URL, existingItems: [ClipboardItem], mode: ImportMode,
+                      stagingImagesAt staging: URL? = nil) throws -> [ClipboardItem] {
+        func restoreImage(_ name: String, _ data: Data) throws {
+            if let staging {
+                try data.write(to: staging.appendingPathComponent(name))
+            } else {
+                try imageStore.saveImageData(data, fileName: name)
             }
         }
 
-        let zipTask = Process()
-        zipTask.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
-        zipTask.arguments = ["-c", "-k", "--sequesterRsrc", tempDir.path, destinationURL.path]
-        try zipTask.run()
-        zipTask.waitUntilExit()
-        guard zipTask.terminationStatus == 0 else {
-            throw DataPortError.exportFailed("ditto exited with status \(zipTask.terminationStatus)")
-        }
-    }
-
-    func exportCompactBackup(to destinationURL: URL, items: [ClipboardItem]) throws {
-        let exportable = items.filter { !$0.isSensitive }
-        let data = try CompactBackupCodec.encode(items: exportable) { [imageStore] name in
-            imageStore.imageData(for: name)
-        }
-        try data.write(to: destinationURL, options: .atomic)
-    }
-
-    func importBackup(from sourceURL: URL, existingItems: [ClipboardItem], mode: ImportMode) throws -> [ClipboardItem] {
         if CompactBackupCodec.isCompactBackup(sourceURL) {
-            let data = try Data(contentsOf: sourceURL, options: .mappedIfSafe)
-            var importedItems = try CompactBackupCodec.decode(data) { [imageStore] name, imageData in
-                try imageStore.saveImageData(imageData, fileName: name)
-            }
-            var seenIDs = Set<UUID>()
-            importedItems = importedItems.compactMap { item in
-                guard seenIDs.insert(item.id).inserted else { return nil }
-                var item = item
-                if let name = item.imageFileName, !Self.isSafeImageFileName(name) {
-                    item.imageFileName = nil
-                }
-                return item
-            }
+            let importedItems = try CompactBackupCodec.decode(sourceURL, imageSink: restoreImage)
             switch mode {
             case .replace:
                 return importedItems
@@ -229,17 +228,9 @@ final class DataPortService {
             throw DataPortError.invalidArchive
         }
 
-        let historyData = try Data(contentsOf: historyURL)
-        var importedItems = try JSONDecoder().decode([ClipboardItem].self, from: historyData)
-        var seenIDs = Set<UUID>()
-        importedItems = importedItems.compactMap { item in
-            guard seenIDs.insert(item.id).inserted else { return nil }
-            var item = item
-            if let name = item.imageFileName, !Self.isSafeImageFileName(name) {
-                item.imageFileName = nil
-            }
-            return item
-        }
+        let historyFile = try FileHandle(forReadingFrom: historyURL)
+        defer { try? historyFile.close() }
+        let importedItems = try HistoryJSONReader.decode { try historyFile.read(upToCount: 64 * 1024) }
 
         let imagesDir = historyURL.deletingLastPathComponent().appendingPathComponent("images")
         if FileManager.default.fileExists(atPath: imagesDir.path) {
@@ -253,8 +244,10 @@ final class DataPortService {
                           let values = try? file.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
                           values.isRegularFile == true,
                           let size = values.fileSize, size <= Self.maxImportedImageBytes else { continue }
-                    let data = try Data(contentsOf: file, options: .mappedIfSafe)
-                    try imageStore.saveImageData(data, fileName: name)
+                    try autoreleasepool {
+                        let data = try Data(contentsOf: file, options: .mappedIfSafe)
+                        try restoreImage(name, data)
+                    }
                 }
             }
         }
@@ -267,8 +260,85 @@ final class DataPortService {
         }
     }
 
+    func importAdditions(from url: URL, source: HistoryImportSource) throws -> [ClipboardItem] {
+        let files = FileManager.default
+        let staging = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? files.removeItem(at: staging) }
+        let incoming: [ClipboardItem]
+        switch source {
+        case .backup:
+            try files.createDirectory(at: staging, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+            incoming = try importBackup(from: url, existingItems: [], mode: .replace, stagingImagesAt: staging)
+        case .maccy: incoming = try importMaccy(from: url, existingItems: [], mode: .replace)
+        case .alfred: incoming = try importAlfred(from: url, existingItems: [], mode: .replace)
+        }
+        guard !incoming.isEmpty else { return [] }
+        var texts = Set(incoming.lazy.filter { $0.type != .image }.map(\.text))
+        var hashes = Set(incoming.compactMap(\.imageHash))
+        var ids = Set(incoming.map(\.id))
+        try historyStore.visitSearchCandidates(excluding: []) { item in
+            ids.remove(item.id)
+            if item.type != .image { texts.remove(item.text) }
+            if let hash = item.imageHash { hashes.remove(hash) }
+            return !ids.isEmpty
+        }
+        try Task.checkCancellation()
+        var additions = incoming.filter { item in
+            guard ids.remove(item.id) != nil else { return false }
+            if item.type != .image { return texts.remove(item.text) != nil }
+            guard let hash = item.imageHash else { return item.imageFileName != nil || item.imageData != nil }
+            return hashes.remove(hash) != nil
+        }
+        guard !additions.isEmpty else { return [] }
+        var restoredNames: [String: String] = [:]
+        var savedImages = Set<String>()
+        var insertedNames = Set<String>()
+        defer {
+            for name in savedImages.subtracting(insertedNames) { imageStore.deleteImageFile(named: name) }
+        }
+        for index in additions.indices {
+            guard let name = additions[index].imageFileName else { continue }
+            if let restored = restoredNames[name] {
+                additions[index].imageFileName = restored
+                continue
+            }
+            let path = staging.appendingPathComponent(name)
+            guard files.fileExists(atPath: path.path) else {
+                additions[index].imageFileName = nil
+                continue
+            }
+            try autoreleasepool {
+                let data = try Data(contentsOf: path, options: .mappedIfSafe)
+                var target = name
+                if let existing = imageStore.imageData(for: name) {
+                    if existing == data {
+                        restoredNames[name] = name
+                        return
+                    }
+                    target = UUID().uuidString + "." + path.pathExtension
+                }
+                try imageStore.saveImageData(data, fileName: target)
+                savedImages.insert(target)
+                restoredNames[name] = target
+                additions[index].imageFileName = target
+            }
+        }
+        let inserted: [ClipboardItem]
+        if let store = historyStore as? SQLiteHistoryStore {
+            inserted = try store.insertImportedItems(additions)
+        } else {
+            for item in additions {
+                try historyStore.upsertItem(item)
+                if let name = item.imageFileName { insertedNames.insert(name) }
+            }
+            inserted = additions
+        }
+        insertedNames = Set(inserted.compactMap(\.imageFileName))
+        return inserted
+    }
+
     private func mergeItems(existing: [ClipboardItem], imported: [ClipboardItem]) -> [ClipboardItem] {
-        var existingContentSet = Set(existing.filter { $0.type != .image }.map(\.content))
+        var existingContentSet = Set(existing.lazy.filter { $0.type != .image }.map(\.text))
         var existingHashSet = Set(existing.compactMap(\.imageHash))
         var merged = existing
 
@@ -278,8 +348,8 @@ final class DataPortService {
                 existingHashSet.insert(hash)
                 merged.append(item)
             } else {
-                guard !existingContentSet.contains(item.content) else { continue }
-                existingContentSet.insert(item.content)
+                guard !existingContentSet.contains(item.text) else { continue }
+                existingContentSet.insert(item.text)
                 merged.append(item)
             }
         }
@@ -297,46 +367,6 @@ final class DataPortService {
             }
         }
         return nil
-    }
-
-    func exportCSV(to url: URL, items: [ClipboardItem]) throws {
-        let df = ISO8601DateFormatter()
-        var lines: [String] = ["timestamp,type,content,source_app,is_pinned,ocr_text"]
-        for item in items where !item.isSensitive {
-            let ts   = df.string(from: item.timestamp)
-            let type = item.type.rawValue
-            let content = item.content.csvEscaped
-            let app  = (item.sourceAppName ?? "").csvEscaped
-            let pin  = item.isPinned ? "1" : "0"
-            let ocr  = (item.ocrText ?? "").csvEscaped
-            lines.append("\(ts),\(type),\(content),\(app),\(pin),\(ocr)")
-        }
-        try lines.joined(separator: "\n").write(to: url, atomically: true, encoding: .utf8)
-    }
-
-    func exportMarkdown(to url: URL, items: [ClipboardItem]) throws {
-        let df = DateFormatter()
-        df.dateStyle = .short
-        df.timeStyle = .short
-        var lines: [String] = [
-            "# Clipboard History",
-            "",
-            "| # | Time | Type | Content | App | Pinned |",
-            "|---|------|------|---------|-----|--------|"
-        ]
-        var rowIndex = 0
-        for item in items where !item.isSensitive {
-            rowIndex += 1
-            let ts      = df.string(from: item.timestamp)
-            let type    = item.type.rawValue
-            let content = String(item.content.prefix(100))
-                .replacingOccurrences(of: "\n", with: " ")
-                .replacingOccurrences(of: "|", with: "\\|")
-            let app    = item.sourceAppName ?? "-"
-            let pinned = item.isPinned ? "📌" : ""
-            lines.append("| \(rowIndex) | \(ts) | \(type) | \(content) | \(app) | \(pinned) |")
-        }
-        try lines.joined(separator: "\n").write(to: url, atomically: true, encoding: .utf8)
     }
 
     func importMaccy(from dbURL: URL, existingItems: [ClipboardItem], mode: ImportMode) throws -> [ClipboardItem] {

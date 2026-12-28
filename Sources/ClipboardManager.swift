@@ -251,12 +251,20 @@ class ClipboardManager: ObservableObject {
         imageManager.removeImages(for: removedItems, keeping: items, history: historyStore)
     }
 
-    private func persistItemIncrementally(_ item: ClipboardItem) {
-        persistence.upsert(item)
+    private func persistItemIncrementally(_ item: ClipboardItem, indexText: Bool = false) {
+        guard indexText, ClipboardEmbeddingPolicy.isEligible(item), historyStore is SQLiteHistoryStore else {
+            persistence.upsert(item)
+            return
+        }
+        persistence.upsert(item) { [weak self] id in
+            guard let self, let current = self.item(byID: id) else { return }
+            self.embeddings.schedule(current, in: self.historyStore)
+        }
     }
 
     private func persistDeletedIDsIncrementally(_ ids: Set<UUID>) {
         guard !ids.isEmpty else { return }
+        embeddings.remove(ids)
         persistence.delete(ids: ids)
     }
 
@@ -471,7 +479,7 @@ class ClipboardManager: ObservableObject {
         }
         items = enforced
         rebuildItemIndexes()
-        embeddings.remove(Set(embeddings.vectors.keys.filter { itemByID[$0] == nil }))
+        embeddings.retainOnly(Set(itemByID.keys))
         recomputePinnedCount()
     }
 
@@ -517,11 +525,8 @@ class ClipboardManager: ObservableObject {
         items.insert(item, at: insertAt)
         insertItemIntoIndexes(item, at: insertAt)
         SpotlightIndexService.shared.indexItem(item)
-        if scheduleEmbedding {
-            embeddings.schedule(item, in: historyStore)
-        }
         trimToLimit(afterInsertion: true)
-        persistItemIncrementally(item)
+        persistItemIncrementally(item, indexText: scheduleEmbedding)
         if enqueueOCR {
             self.enqueueOCR(for: item.id)
         }
@@ -718,7 +723,8 @@ class ClipboardManager: ObservableObject {
         } else {
             historyIndex.setItem(edited)
         }
-        persistItemIncrementally(edited)
+        embeddings.remove([edited.id])
+        persistItemIncrementally(edited, indexText: true)
         SpotlightIndexService.shared.indexItem(edited)
         noteHistoryMutation()
         return edited
@@ -787,9 +793,27 @@ class ClipboardManager: ObservableObject {
         ClipboardHistoryQueries.contents(from: items, sourceBundleID: sourceBundleID, limit: limit)
     }
 
-    func exportableItems() -> [ClipboardItem] {
-        let all = (try? historyStore.loadItems(limit: nil)) ?? items
-        return all.filter { !$0.isSensitive }
+    @Published private(set) var isExporting = false
+    @Published private(set) var isImporting = false
+    var isTransferringHistory: Bool { isImporting || isExporting }
+
+    func exportHistory(_ format: HistoryExportFormat, to url: URL) async throws {
+        guard !isTransferringHistory else { throw POSIXError(.EBUSY) }
+        isExporting = true
+        defer {
+            isExporting = false
+            releaseUnusedMemory()
+        }
+        await persistence.drainForTransfer()
+        let service = DataPortService(storageDirectory: storageDirectory, historyStore: historyStore, imageStore: imageManager.imageStore)
+        try await Task.detached(priority: .utility) {
+            switch format {
+            case .csv: try service.exportCSV(to: url)
+            case .markdown: try service.exportMarkdown(to: url)
+            case .backup: try service.exportBackup(to: url)
+            case .compact: try service.exportCompactBackup(to: url)
+            }
+        }.value
     }
 
     func deleteItem(byID id: UUID) {
@@ -984,28 +1008,31 @@ class ClipboardManager: ObservableObject {
         noteHistoryMutation()
     }
 
-    func replaceHistoryForImport(with merged: [ClipboardItem]) {
-        let ordered = ClipboardHistoryOrdering.reorderedByPinState(merged)
-        let keepIDs = Set(ordered.items.map(\.id))
-        let existing = (try? historyStore.loadItems(limit: nil)) ?? []
-        let staleItems = existing.filter { !keepIDs.contains($0.id) }
-        items = ordered.items
-        rebuildItemIndexes()
-        if !staleItems.isEmpty {
-            let staleIDs = Set(staleItems.map(\.id))
-            deleteImageFiles(for: staleItems)
-            deletedIDTombstones.formUnion(staleIDs)
-            do {
-                try historyStore.deleteItems(ids: staleIDs)
-            } catch {
-                logger.error("Failed to purge stale items during import: \(error.localizedDescription)")
-            }
+    func importHistory(_ source: HistoryImportSource, from url: URL) async throws {
+        guard !isTransferringHistory else { throw POSIXError(.EBUSY) }
+        isImporting = true
+        defer {
+            isImporting = false
+            releaseUnusedMemory()
         }
+        await persistence.drainForTransfer()
+        let service = DataPortService(storageDirectory: storageDirectory, historyStore: historyStore, imageStore: imageManager.imageStore)
+        let inserted = try await Task.detached(priority: .utility) {
+            try service.importAdditions(from: url, source: source)
+        }.value
+        let additions = inserted.filter { itemByID[$0.id] == nil && !deletedIDTombstones.contains($0.id) }
+        guard !additions.isEmpty else { return }
+        let merged = ClipboardHistoryOrdering.mergeMissingByPinAndTimestamp(existing: items, missing: additions)
+        items = ClipboardHistoryOrdering.enforceHotWindow(merged, hotWindowCount: hotWindowCount) ?? merged
+        rebuildItemIndexes()
         recomputePinnedCount()
-        totalStoredCount = items.count
-        SpotlightIndexService.shared.deindexAll()
-        if !items.isEmpty { SpotlightIndexService.shared.indexItems(items) }
-        saveItems(immediately: true)
+        totalStoredCount += additions.count
+        embeddings.retainOnly(Set(itemByID.keys))
+        let freshIDs = Set(additions.map(\.id))
+        for item in items.prefix(ClipboardEmbeddingPolicy.startupWarmLimit) where freshIDs.contains(item.id) {
+            embeddings.schedule(item, in: historyStore)
+        }
+        SpotlightIndexService.shared.indexItems(additions)
         noteHistoryMutation()
     }
 

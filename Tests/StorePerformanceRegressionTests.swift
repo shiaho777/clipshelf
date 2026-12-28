@@ -46,6 +46,24 @@ final class StorePerformanceRegressionTests: XCTestCase {
         XCTAssertTrue(store.searchFTS("keyword").contains(target.id))
     }
 
+    func testEmbeddingMatchesSavedTextAndSurvivesOnlyMetadataChanges() throws {
+        var item = ClipboardItem(content: "original", type: .text)
+        let vector: [Float32] = [0.25, -0.5]
+        XCTAssertFalse(store.saveEmbedding(vector, for: item.id, matching: item.content))
+        try store.upsertItem(item)
+        XCTAssertTrue(store.saveEmbedding(vector, for: item.id, matching: item.content))
+        item.isPinned = true
+        try store.upsertItem(item)
+        XCTAssertEqual(store.loadEmbeddings()[item.id], vector)
+        item.content = "edited"
+        try store.upsertItem(item)
+        XCTAssertNil(store.loadEmbeddings()[item.id])
+        XCTAssertFalse(store.saveEmbedding(vector, for: item.id, matching: "original"))
+        XCTAssertTrue(store.saveEmbedding(vector, for: item.id, matching: "edited"))
+        try store.deleteItems(ids: [item.id])
+        XCTAssertFalse(store.saveEmbedding(vector, for: item.id, matching: "edited"))
+    }
+
     func testContentUpdateStillReindexesFTS() throws {
         let items = makeItems(count: 5)
         try store.saveItems(items)

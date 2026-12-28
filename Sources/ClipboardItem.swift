@@ -85,8 +85,8 @@ private enum RichTextPayload: Equatable, Sendable {
     case plain(Data)
     case packed(CompressedPayload)
 
-    init(_ data: Data) {
-        if data.count >= 4096, let payload = data.withUnsafeBytes({ CompressedPayload($0) }) {
+    init(_ data: Data, compact: Bool = true) {
+        if compact, data.count >= 4096, let payload = data.withUnsafeBytes({ CompressedPayload($0) }) {
             self = .packed(payload)
         } else {
             self = .plain(data)
@@ -169,7 +169,7 @@ struct ClipboardItem: Identifiable, Codable, Equatable {
     var imageData: Data?
     var rtfData: Data? {
         get { richText?.value }
-        set { richText = newValue.map(RichTextPayload.init) }
+        set { richText = newValue.map { RichTextPayload($0) } }
     }
 
     var storedRTFByteCount: Int { richText?.storedBytes.count ?? 0 }
@@ -213,7 +213,7 @@ struct ClipboardItem: Identifiable, Codable, Equatable {
         self.id = id
         self.text = ClipboardText(content, compact: compactText)
         self.imageData = imageData
-        self.richText = rtfData.map(RichTextPayload.init)
+        self.richText = rtfData.map { RichTextPayload($0, compact: compactText) }
         self.type = type
         self.timestamp = timestamp
         self.isPinned = isPinned
@@ -232,7 +232,7 @@ struct ClipboardItem: Identifiable, Codable, Equatable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = try container.decode(UUID.self, forKey: .id)
         text = ClipboardText(try container.decodeIfPresent(String.self, forKey: .content) ?? "")
-        richText = try container.decodeIfPresent(Data.self, forKey: .rtfData).map(RichTextPayload.init)
+        richText = try container.decodeIfPresent(Data.self, forKey: .rtfData).map { RichTextPayload($0) }
         type = try container.decode(ItemType.self, forKey: .type)
         timestamp = try container.decode(Date.self, forKey: .timestamp)
         isPinned = try container.decodeIfPresent(Bool.self, forKey: .isPinned) ?? false

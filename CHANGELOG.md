@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.3.7] - 2026-12-29
+
+### Changed
+- Exports wait for pending saves and read the stored history in batches, including records outside the recent window. Compact backups use bounded LZMA blocks and retain compatibility with earlier backups.
+- Merging ClipShelf, Maccy or Alfred history preserves older records. Different images with conflicting file names no longer overwrite one another.
+- Edits and deletions cancel obsolete indexing work. Spotlight updates run in batches without carrying full image and rich text payloads. Large database writes can spill to disk earlier.
+
 ## [1.3.6] - 2026-12-29
 
 ### Changed

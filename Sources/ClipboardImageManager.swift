@@ -92,7 +92,7 @@ enum ClipboardImageStoragePreparation {
 
 @MainActor
 final class ClipboardImageManager {
-    private let imageStore: ClipboardImageStore
+    let imageStore: ClipboardImageStore
     private let ocrService: OCRServiceProtocol
     private let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "ClipShelf", category: "ImageManager")
 

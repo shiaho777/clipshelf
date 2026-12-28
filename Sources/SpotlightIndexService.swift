@@ -17,15 +17,24 @@ final class SpotlightIndexService {
     private init() {}
 
     func indexItems(_ items: [ClipboardItem]) {
-        let eligible = items.filter { !$0.isSensitive }
-        guard !eligible.isEmpty else { return }
+        let entries = items.compactMap { item -> ClipboardItem? in
+            guard !item.isSensitive else { return nil }
+            var entry = item
+            entry.rtfData = nil
+            entry.imageData = nil
+            return entry
+        }
+        guard !entries.isEmpty else { return }
         let domainID = domainID
         let index = index
         let logger = logger
         Task.detached(priority: .background) {
-            let searchItems = eligible.map { Self.makeSearchableItem($0, domainID: domainID) }
             do {
-                try await index.indexSearchableItems(searchItems)
+                for start in stride(from: 0, to: entries.count, by: 64) {
+                    let batch = entries[start..<min(entries.count, start + 64)]
+                    let searchItems = batch.map { Self.makeSearchableItem($0, domainID: domainID) }
+                    try await index.indexSearchableItems(searchItems)
+                }
             } catch {
                 await MainActor.run {
                     logger.error("Spotlight batch index failed: \(error.localizedDescription)")

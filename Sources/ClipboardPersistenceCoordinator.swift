@@ -53,13 +53,16 @@ final class ClipboardPersistenceCoordinator {
         self.usageSnapshotScheduler = PersistenceScheduler(queue: queue, debounce: usageSnapshotDebounce, persist: persistBlock)
     }
 
-    func upsert(_ item: ClipboardItem) {
+    func upsert(_ item: ClipboardItem, onPersisted: (@MainActor (UUID) -> Void)? = nil) {
         let store = historyStore
         let log = logger
         let reporter = sensitiveFailureReporter
         incrementalQueue.async {
             do {
                 _ = try store.upsertItem(item)
+                if let onPersisted {
+                    DispatchQueue.main.async { [id = item.id] in onPersisted(id) }
+                }
             } catch {
                 log.error("Failed to upsert clipboard item: \(error.localizedDescription)")
                 if item.isSensitive {
@@ -122,6 +125,19 @@ final class ClipboardPersistenceCoordinator {
         waitForIncrementalIdle()
         usageSnapshotScheduler.cancel()
         snapshotScheduler.flush(items)
+    }
+
+    @MainActor
+    func drainForTransfer() async {
+        pendingUseCountFlushWork?.cancel()
+        flushUseCounts()
+        await withCheckedContinuation { continuation in
+            incrementalQueue.async { [snapshotScheduler, usageSnapshotScheduler] in
+                snapshotScheduler.flushPending()
+                usageSnapshotScheduler.flushPending()
+                continuation.resume()
+            }
+        }
     }
 
     func waitForIncrementalIdle() {
