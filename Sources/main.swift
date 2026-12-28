@@ -67,14 +67,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         registerGlobalHotKey()
 
-        clipboardManager.$lastSmartPasteDescription
-            .compactMap { $0 }
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] adapterName in
-                self?.statusItemController.showSmartPasteBadge(adapterName)
-            }
-            .store(in: &cancellables)
-
         if ProcessInfo.processInfo.arguments.contains("-ClipShelfShowPanelOnLaunch") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
                 self?.showPanel()
@@ -304,9 +296,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func copyFromPanel(_ item: ClipboardItem, asPlainText: Bool) -> Bool {
         let previousApp = panelTarget
-        guard clipboardManager.copyToClipboard(
-            item, asPlainText: asPlainText, formattingFor: previousApp?.bundleIdentifier
-        ) else { return false }
+        guard clipboardManager.copyToClipboard(item, asPlainText: asPlainText) else { return false }
         hidePanel()
         if NSApp.isActive {
             previousApp?.activate(options: .activateIgnoringOtherApps)

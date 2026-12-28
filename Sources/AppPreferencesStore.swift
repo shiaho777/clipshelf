@@ -11,8 +11,6 @@ protocol AppPreferencesStore {
     @discardableResult func saveAutoCleanupInterval(_ value: Int) throws -> Bool
     func loadExcludedBundleIDs() throws -> Set<String>?
     @discardableResult func saveExcludedBundleIDs(_ bundleIDs: Set<String>) throws -> Bool
-    func loadSmartPasteEnabled() throws -> Bool?
-    @discardableResult func saveSmartPasteEnabled(_ enabled: Bool) throws -> Bool
     func loadHotWindowCount() throws -> Int?
     @discardableResult func saveHotWindowCount(_ value: Int) throws -> Bool
 }
@@ -28,7 +26,6 @@ final class JSONAppPreferencesStore: AppPreferencesStore {
     private let maxHistoryCountURL: URL
     private let autoCleanupIntervalURL: URL
     private let excludedAppsURL: URL
-    private let smartPasteURL: URL
     private let hotWindowCountURL: URL
     private let userDefaults: UserDefaults
     private let encoder = JSONEncoder()
@@ -41,7 +38,6 @@ final class JSONAppPreferencesStore: AppPreferencesStore {
         maxHistoryCountURL = storageDirectory.appendingPathComponent("max_history_count.json")
         autoCleanupIntervalURL = storageDirectory.appendingPathComponent("auto_cleanup_interval.json")
         excludedAppsURL = storageDirectory.appendingPathComponent("excluded_apps.json")
-        smartPasteURL = storageDirectory.appendingPathComponent("smart_paste.json")
         hotWindowCountURL = storageDirectory.appendingPathComponent("hot_window_count.json")
         self.userDefaults = userDefaults
     }
@@ -127,21 +123,6 @@ final class JSONAppPreferencesStore: AppPreferencesStore {
         return true
     }
     
-    func loadSmartPasteEnabled() throws -> Bool? {
-        if FileManager.default.fileExists(atPath: smartPasteURL.path) {
-            let data = try Data(contentsOf: smartPasteURL)
-            return try decoder.decode(BoolPayload.self, from: data).value
-        }
-        return nil
-    }
-    
-    @discardableResult
-    func saveSmartPasteEnabled(_ enabled: Bool) throws -> Bool {
-        let encoded = try encoder.encode(BoolPayload(value: enabled))
-        try encoded.write(to: smartPasteURL, options: .atomic)
-        return true
-    }
-
     func loadHotWindowCount() throws -> Int? {
         if FileManager.default.fileExists(atPath: hotWindowCountURL.path) {
             let data = try Data(contentsOf: hotWindowCountURL)

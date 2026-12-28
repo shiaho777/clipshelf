@@ -5,9 +5,7 @@ final class StatusItemController {
     static let shared = StatusItemController()
 
     private(set) var statusItem: NSStatusItem?
-    private var smartPasteBadgeTask: Task<Void, Never>?
     private var warningBadgeTask: Task<Void, Never>?
-    private(set) var isShowingWarningBadge = false
 
     func install(target: AnyObject, action: Selector) {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -67,8 +65,6 @@ final class StatusItemController {
     func showWarningBadge(_ message: String) {
         guard let button = statusItem?.button else { return }
         warningBadgeTask?.cancel()
-        smartPasteBadgeTask?.cancel()
-        isShowingWarningBadge = true
         button.image = NSImage(
             systemSymbolName: "exclamationmark.triangle.fill",
             accessibilityDescription: message
@@ -78,7 +74,6 @@ final class StatusItemController {
         warningBadgeTask = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 4_000_000_000)
             guard !Task.isCancelled, let self else { return }
-            self.isShowingWarningBadge = false
             button.toolTip = "ClipShelf"
             self.restoreIcon()
         }
@@ -91,21 +86,5 @@ final class StatusItemController {
             systemSymbolName: "doc.on.clipboard",
             accessibilityDescription: LanguageManager.shared.l("status.item.normalDescription")
         )
-    }
-
-    func showSmartPasteBadge(_ adapterName: String) {
-        guard let button = statusItem?.button else { return }
-        guard !isShowingWarningBadge else { return }
-        smartPasteBadgeTask?.cancel()
-        button.image = NSImage(
-            systemSymbolName: "arrow.right.doc.on.clipboard",
-            accessibilityDescription: LanguageManager.shared.l("settings.smartPaste")
-        )
-        button.title = " " + adapterName
-        smartPasteBadgeTask = Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 2_000_000_000)
-            guard !Task.isCancelled else { return }
-            restoreIcon()
-        }
     }
 }

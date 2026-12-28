@@ -129,8 +129,6 @@
 "rule.Detect Sensitive Content" = "Detect Sensitive Content";
 "rule.Trim Trailing Whitespace" = "Trim Trailing Whitespace";
 
-"settings.smartPaste" = "App-aware Copy";
-"settings.smartPaste.description" = "Format copies for the app you were using before opening the panel";
 
 "action.edit" = "Edit";
 "edit.title" = "Edit";

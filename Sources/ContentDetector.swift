@@ -85,6 +85,49 @@ struct ContentDetector {
         return cache
     }()
     
+    static func looksLikeCode(_ text: String) -> Bool {
+        var nonemptyLines = 0
+        var inLine = false
+        for scalar in text.unicodeScalars {
+            if CharacterSet.newlines.contains(scalar) {
+                inLine = false
+            } else if !inLine && !CharacterSet.whitespaces.contains(scalar) {
+                nonemptyLines += 1
+                if nonemptyLines == 2 { break }
+                inLine = true
+            }
+        }
+        guard nonemptyLines == 2 else { return false }
+
+        if isLikelyJSON(text) { return false }
+
+        let lower = text.lowercased()
+
+        let strong = [
+            "func ", "def ", "export ", "const ",
+            "return ", "if (", "for (", "while (",
+            "#!/", "#include", "#import",
+            "public class", "private class", "protected class",
+            "public func", "private func", "async def",
+            "fn ", "void ", "int main",
+            "console.log", "system.out", "std::",
+            "lambda ", "yield ", "try:", "except:",
+            "let mut ", "impl ", "#pragma"
+        ]
+        if strong.contains(where: { lower.contains($0) }) { return true }
+
+        let weak = ["->", "=>", "//", "/*", "*/", "};", ":: "]
+        let weakCount = weak.filter { text.contains($0) }.count
+        return weakCount >= 3
+    }
+
+    private static func isLikelyJSON(_ text: String) -> Bool {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard (t.hasPrefix("{") && t.hasSuffix("}")) ||
+              (t.hasPrefix("[") && t.hasSuffix("]")) else { return false }
+        return (try? JSONSerialization.jsonObject(with: Data(t.utf8))) != nil
+    }
+
     static func clearCaches() {
         analysisCache.removeAllObjects()
         filePathCache.removeAllObjects()

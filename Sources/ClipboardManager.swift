@@ -39,13 +39,6 @@ class ClipboardManager: ObservableObject {
             prefs.saveAutoCleanupInterval(autoCleanupInterval)
         }
     }
-    @Published var smartPasteEnabled: Bool = true {
-        didSet {
-            guard oldValue != smartPasteEnabled else { return }
-            prefs.saveSmartPasteEnabled(smartPasteEnabled)
-        }
-    }
-    @Published var lastSmartPasteDescription: String?
     @Published private(set) var historyRevision: UInt64 = 0
     @Published private(set) var totalStoredCount: Int = 0
     @Published var hotWindowCount: Int = Defaults.hotWindowCount {
@@ -66,13 +59,11 @@ class ClipboardManager: ObservableObject {
             noteHistoryMutation()
         }
     }
-    private(set) lazy var pasteCoordinator = ClipboardPasteCoordinator(
+    private lazy var pasteCoordinator = ClipboardPasteCoordinator(
         pasteboard: pasteboard,
-        smartPasteEnabled: { [weak self] in self?.smartPasteEnabled == true },
         imagePayload: { [weak self] item in self?.imageManager.pasteboardPayload(for: item) },
-        didWrite: { [weak self] item, description in
+        didWrite: { [weak self] item in
             guard let self else { return }
-            if let description { self.lastSmartPasteDescription = description }
             self.monitor.acknowledgeChangeCount()
             self.incrementUseCount(for: item.id)
         }
@@ -333,7 +324,6 @@ class ClipboardManager: ObservableObject {
             saveItems(immediately: true)
         }
         loadScalarPreferences()
-        loadSmartPasteEnabled()
         DispatchQueue.main.async { [weak self] in
             self?.cleanupOldItems()
         }
@@ -657,8 +647,8 @@ class ClipboardManager: ObservableObject {
     }
 
     @discardableResult
-    func copyToClipboard(_ item: ClipboardItem, asPlainText: Bool = false, formattingFor bundleID: String? = nil) -> Bool {
-        guard pasteCoordinator.copy(item, asPlainText: asPlainText, formattingFor: bundleID) else {
+    func copyToClipboard(_ item: ClipboardItem, asPlainText: Bool = false) -> Bool {
+        guard pasteCoordinator.copy(item, asPlainText: asPlainText) else {
             UserNotifier.shared.show(LanguageManager.shared.l("copy.failed"), kind: .warning)
             return false
         }
@@ -1033,10 +1023,6 @@ class ClipboardManager: ObservableObject {
         embeddings.remove(ids)
         imageManager.pruneImages(keeping: items, history: historyStore)
         noteHistoryMutation()
-    }
-
-    private func loadSmartPasteEnabled() {
-        if let v = prefs.loadSmartPasteEnabled() { smartPasteEnabled = v }
     }
 
     func mergeFetchedSyncItems(_ newItems: [ClipboardItem]) {

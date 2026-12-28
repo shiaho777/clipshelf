@@ -147,8 +147,7 @@ final class HistorySearchCoverageTests: XCTestCase {
             XCTAssertEqual(try store.loadItem(id: edited.id)?.rtfData, edited.rtfData)
             XCTAssertNil(try store.loadItem(id: selected.id))
             let result = ClipboardPasteboardWriter.write(
-                item: selected, to: board, asPlainText: false, smartPasteEnabled: false,
-                targetBundleID: nil, imagePayload: nil
+                item: selected, to: board, asPlainText: false, imagePayload: nil
             )
             XCTAssertTrue(result.didWrite)
             XCTAssertEqual(board.string(forType: .string), selected.content)

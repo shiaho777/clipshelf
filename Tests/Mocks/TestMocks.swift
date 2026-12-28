@@ -206,7 +206,6 @@ final class InMemoryAppPreferencesStore: AppPreferencesStore {
     var maxHistoryCount: Int?
     var autoCleanupInterval: Int?
     var excludedBundleIDs: Set<String>?
-    var smartPasteEnabled: Bool?
     var hotWindowCount: Int?
 
     func loadLanguage() throws -> String? { language }
@@ -224,8 +223,6 @@ final class InMemoryAppPreferencesStore: AppPreferencesStore {
     func loadExcludedBundleIDs() throws -> Set<String>? { excludedBundleIDs }
     @discardableResult func saveExcludedBundleIDs(_ bundleIDs: Set<String>) throws -> Bool { excludedBundleIDs = bundleIDs; return true }
 
-    func loadSmartPasteEnabled() throws -> Bool? { smartPasteEnabled }
-    @discardableResult func saveSmartPasteEnabled(_ enabled: Bool) throws -> Bool { smartPasteEnabled = enabled; return true }
 
     func loadHotWindowCount() throws -> Int? { hotWindowCount }
     @discardableResult func saveHotWindowCount(_ value: Int) throws -> Bool { hotWindowCount = value; return true }

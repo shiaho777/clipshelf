@@ -129,8 +129,6 @@
 "rule.Detect Sensitive Content" = "检测敏感内容";
 "rule.Trim Trailing Whitespace" = "去除行尾空白";
 
-"settings.smartPaste" = "按应用调整复制格式";
-"settings.smartPaste.description" = "根据打开面板前使用的应用调整复制格式";
 
 "action.edit" = "编辑";
 "edit.title" = "编辑";

@@ -95,11 +95,6 @@ struct SettingsGeneralSectionPanel: View {
                     }
                     .labelsHidden()
                 }
-                SettingsRow(label: lang.l("settings.smartPaste"),
-                            caption: lang.l("settings.smartPaste.description")) {
-                    Toggle("", isOn: $clipboardManager.smartPasteEnabled)
-                        .labelsHidden()
-                }
             }
         }
     }

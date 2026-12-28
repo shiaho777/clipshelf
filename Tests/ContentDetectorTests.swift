@@ -3,6 +3,24 @@ import XCTest
 
 final class ContentDetectorTests: XCTestCase {
 
+    func testLooksLikeCodeDetectsSwift() {
+        XCTAssertTrue(ContentDetector.looksLikeCode("func hello() {\n    return 1\n}"))
+    }
+
+    func testLooksLikeCodeDetectsPython() {
+        XCTAssertTrue(ContentDetector.looksLikeCode("def hello():\n    return 1"))
+    }
+
+    func testCodeDetectionCountsOnlyNonemptyLinesAcrossSeparators() {
+        XCTAssertFalse(ContentDetector.looksLikeCode("\r\nfunc test() {}\r\n \t\n"))
+        XCTAssertTrue(ContentDetector.looksLikeCode("func f() {\u{2028}\treturn 3\r}"))
+        XCTAssertTrue(ContentDetector.looksLikeCode("func main() {\r\n" + String(repeating: "  \n", count: 10000) + "}"))
+    }
+
+    func testLooksLikeCodeRejectsPlainText() {
+        XCTAssertFalse(ContentDetector.looksLikeCode("hello world"))
+    }
+
     func testHex6Digit() {
         let result = ContentDetector.analyze("#FF0000")
         XCTAssertNotNil(result.color)

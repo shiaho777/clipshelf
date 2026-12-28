@@ -6,7 +6,7 @@
 
 <p align="center">
   macOS menu bar clipboard history.<br>
-  Rules on copy · local search · app-aware formatting
+  Rules on copy · local search · original formatting
 </p>
 
 <p align="center">
@@ -73,8 +73,7 @@ It is a local utility. No account is required. History stays on this Mac.
 - Custom rules: regex, source app, content type, or sandboxed JavaScript
 
 ### Copy from history
-- Click an entry or select it and press Return to copy. Enable **App-aware Copy** in **Settings → General** to adapt the format for the app you used before opening the panel. For example, copying a URL from the panel while using Obsidian produces a Markdown link.
-- Turn this setting off to copy the saved content with its original rich text formatting.
+- Copy keeps the original content and rich text formatting across apps.
 - For plain text, Option-click the entry or choose **Copy as Plain Text** from its context menu.
 
 ### Other

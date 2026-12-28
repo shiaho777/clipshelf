@@ -178,10 +178,10 @@ struct ClipboardItemRow: View {
     }
 
     private static func isCodeContent(_ content: String) -> Bool {
-        guard content.utf8.count <= 4096 else { return PasteAdapterUtils.looksLikeCode(content) }
+        guard content.utf8.count <= 4096 else { return ContentDetector.looksLikeCode(content) }
         let key = content as NSString
         if let hit = codeVerdictCache.object(forKey: key) { return hit.boolValue }
-        let verdict = PasteAdapterUtils.looksLikeCode(content)
+        let verdict = ContentDetector.looksLikeCode(content)
         if key.length <= 1024 { codeVerdictCache.setObject(NSNumber(value: verdict), forKey: key) }
         return verdict
     }

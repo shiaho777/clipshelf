@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.4.4] - 2026-12-29
+
+### Changed
+- Copies use the stored content in every app. URLs stay as URLs, code keeps its whitespace and line breaks, and terminal text is no longer automatically quoted.
+- This version removes App-aware Copy, its settings switch and its menu bar indicator. Code detection and highlighted previews remain available.
+- Rich text retains its saved formatting and files remain file references. Option-click or choose Copy as Plain Text to deliberately strip formatting or copy file paths.
+
 ## [1.4.3] - 2026-12-29
 
 ### Changed

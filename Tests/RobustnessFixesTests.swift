@@ -64,8 +64,6 @@ final class RobustnessFixesTests: XCTestCase {
             item: item,
             to: pasteboard,
             asPlainText: false,
-            smartPasteEnabled: true,
-            targetBundleID: nil,
             imagePayload: { nil }
         )
 
@@ -82,8 +80,6 @@ final class RobustnessFixesTests: XCTestCase {
             item: item,
             to: pasteboard,
             asPlainText: false,
-            smartPasteEnabled: true,
-            targetBundleID: nil,
             imagePayload: nil
         )
 

@@ -161,7 +161,7 @@ struct PreviewSheet: View {
                     .padding(4)
             } else {
                 if CodeHighlighter.detectLanguage(item.content) != nil,
-                   PasteAdapterUtils.looksLikeCode(item.content) {
+                   ContentDetector.looksLikeCode(item.content) {
                     CodePreviewView(text: item.content)
                 } else {
                     PlainTextPreview(text: item.content)

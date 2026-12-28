@@ -39,16 +39,6 @@ final class ClipboardPreferencesManager {
         catch { logger.error("Failed to save auto cleanup interval: \(error.localizedDescription)") }
     }
 
-    func loadSmartPasteEnabled() -> Bool? {
-        do { return try preferencesStore.loadSmartPasteEnabled() }
-        catch { logger.error("Failed to load smart paste pref: \(error.localizedDescription)"); return nil }
-    }
-
-    func saveSmartPasteEnabled(_ enabled: Bool) {
-        do { _ = try preferencesStore.saveSmartPasteEnabled(enabled) }
-        catch { logger.error("Failed to save smart paste pref: \(error.localizedDescription)") }
-    }
-
     func loadHotWindowCount() -> Int? {
         do { return try preferencesStore.loadHotWindowCount() }
         catch { logger.error("Failed to load hot window count: \(error.localizedDescription)"); return nil }
