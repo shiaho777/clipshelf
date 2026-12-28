@@ -10,6 +10,7 @@ final class SemanticSearchService {
                                 category: "SemanticSearch")
     private static let queue = DispatchQueue(label: "SemanticSearch.embedding", qos: .utility)
 
+    private let modelLock = NSLock()
     private let sentenceModel: NLEmbedding?
     private static let wordModel = NLEmbedding.wordEmbedding(for: .english)
     private let dimension: Int
@@ -41,7 +42,14 @@ final class SemanticSearchService {
     }
 
     func computeEmbedding(for text: String) -> [Float32]? {
-        guard !text.isEmpty, dimension > 0 else { return nil }
+        guard dimension > 0 else { return nil }
+        return ClipboardEmbeddingPolicy.embedding(for: text, encode: encodeSegment)
+    }
+
+    private func encodeSegment(_ text: String) -> [Float32]? {
+        modelLock.lock()
+        defer { modelLock.unlock() }
+        guard !Task.isCancelled else { return nil }
 
         if let model = sentenceModel,
            let vector = model.vector(for: text) {
@@ -68,6 +76,10 @@ final class SemanticSearchService {
                 guard let vector = autoreleasepool(invoking: { service.computeEmbedding(for: item.content.value) }) else { continue }
                 store.saveEmbedding(vector, for: item.id)
                 fresh[item.id] = vector
+                if fresh.count == 32 {
+                    DispatchQueue.main.async { [fresh] in onNewEmbeddings(fresh) }
+                    fresh.removeAll()
+                }
             }
             if !fresh.isEmpty {
                 DispatchQueue.main.async { [fresh] in onNewEmbeddings(fresh) }

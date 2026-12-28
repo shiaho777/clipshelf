@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.3.6] - 2026-12-29
+
+### Changed
+- Long documents are processed in segments of up to 256 Unicode scalars. Segments break at whitespace where possible, and each usable segment contributes to the final vector according to its length.
+- Model calls are coordinated between search and background indexing. Completed vectors are handed off in smaller batches, and cancelled work stops between segments.
+- Semantic ordering for newly indexed long documents may change. Existing vectors are retained. Full-text and fuzzy search still use the complete text.
+
 ## [1.3.5] - 2026-12-29
 
 ### Changed

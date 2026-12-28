@@ -745,7 +745,6 @@ struct MenuBarView: View {
     }
 }
 
-
 private struct HistoryRowSlot<Content: View>: View {
     @ViewBuilder var content: () -> Content
     @State private var height: CGFloat = 0
