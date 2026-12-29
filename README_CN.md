@@ -9,10 +9,10 @@
     <a href="https://github.com/shiaho777/clipshelf/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/shiaho777/clipshelf/ci.yml?branch=main&amp;label=CI" alt="构建与测试"></a>
   </p>
   <p>
-    <a href="https://github.com/shiaho777/clipshelf/releases/download/v1.4.5/ClipShelf-1.4.5.dmg"><img src="assets/readme/download-zh.svg" width="218" alt="下载 ClipShelf 1.4.5 DMG"></a>
+    <a href="https://github.com/shiaho777/clipshelf/releases/download/v1.4.6/ClipShelf-1.4.6.dmg"><img src="assets/readme/download-zh.svg" width="218" alt="下载 ClipShelf 1.4.6 DMG"></a>
     <a href="https://github.com/shiaho777/clipshelf/releases"><img src="assets/readme/releases-zh.svg" width="218" alt="查看全部版本"></a>
   </p>
-  <p><sub>v1.4.5 &nbsp;·&nbsp; Apple Silicon &nbsp;·&nbsp; macOS 13 及以上</sub></p>
+  <p><sub>v1.4.6 &nbsp;·&nbsp; Apple Silicon &nbsp;·&nbsp; macOS 13 及以上</sub></p>
   <p><a href="#安装与使用">快速上手</a> &nbsp;·&nbsp; <a href="#新增与整理">新增</a> &nbsp;·&nbsp; <a href="#复制格式与规则">格式与规则</a> &nbsp;·&nbsp; <a href="#隐私与备份">备份</a></p>
 </div>
 
@@ -23,12 +23,12 @@
 
 ## 安装与使用
 
-1. 下载 [ClipShelf-1.4.5.dmg](https://github.com/shiaho777/clipshelf/releases/download/v1.4.5/ClipShelf-1.4.5.dmg)，打开后把 **ClipShelf** 拖到 **应用程序**。如果正在升级，先退出旧版。
+1. 下载 [ClipShelf-1.4.6.dmg](https://github.com/shiaho777/clipshelf/releases/download/v1.4.6/ClipShelf-1.4.6.dmg)，打开后把 **ClipShelf** 拖到 **应用程序**。如果正在升级，先退出旧版。
 2. 打开 ClipShelf，在菜单栏找到它的图标。照常复制一段文字，再复制一个网址。
 3. 在要粘贴的应用中按 <kbd>⇧⌘V</kbd>，输入刚才那段文字里的几个字。点击结果，或用 <kbd>↑</kbd> <kbd>↓</kbd> 选中后按 <kbd>Return</kbd>。
 4. 面板关闭，刚选的文字已复制到剪贴板。按 <kbd>⌘V</kbd> 粘贴。
 
-> v1.4.5 使用本地临时签名，未经 Apple 公证。可在[发布页](https://github.com/shiaho777/clipshelf/releases/tag/v1.4.5)核对安装包的 SHA-256。
+> v1.4.6 使用本地临时签名，未经 Apple 公证。可在[发布页](https://github.com/shiaho777/clipshelf/releases/tag/v1.4.6)核对安装包的 SHA-256。
 
 ### 只记得在哪个应用里复制过？
 

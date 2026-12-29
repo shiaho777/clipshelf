@@ -9,10 +9,10 @@
     <a href="https://github.com/shiaho777/clipshelf/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/shiaho777/clipshelf/ci.yml?branch=main&amp;label=CI" alt="Build and tests"></a>
   </p>
   <p>
-    <a href="https://github.com/shiaho777/clipshelf/releases/download/v1.4.5/ClipShelf-1.4.5.dmg"><img src="assets/readme/download-en.svg" width="218" alt="Download ClipShelf 1.4.5 DMG"></a>
+    <a href="https://github.com/shiaho777/clipshelf/releases/download/v1.4.6/ClipShelf-1.4.6.dmg"><img src="assets/readme/download-en.svg" width="218" alt="Download ClipShelf 1.4.6 DMG"></a>
     <a href="https://github.com/shiaho777/clipshelf/releases"><img src="assets/readme/releases-en.svg" width="218" alt="All releases"></a>
   </p>
-  <p><sub>v1.4.5 &nbsp;·&nbsp; Apple Silicon &nbsp;·&nbsp; macOS 13+</sub></p>
+  <p><sub>v1.4.6 &nbsp;·&nbsp; Apple Silicon &nbsp;·&nbsp; macOS 13+</sub></p>
   <p><a href="#quick-start">Start</a> &nbsp;·&nbsp; <a href="#add-and-organize">Add</a> &nbsp;·&nbsp; <a href="#formatting-and-rules">Rules</a> &nbsp;·&nbsp; <a href="#privacy-and-backups">Backups</a></p>
 </div>
 
@@ -23,12 +23,12 @@
 
 ## Quick start
 
-1. Download [ClipShelf-1.4.5.dmg](https://github.com/shiaho777/clipshelf/releases/download/v1.4.5/ClipShelf-1.4.5.dmg), open it and drag **ClipShelf** into **Applications**. If you're upgrading, quit the previous version first.
+1. Download [ClipShelf-1.4.6.dmg](https://github.com/shiaho777/clipshelf/releases/download/v1.4.6/ClipShelf-1.4.6.dmg), open it and drag **ClipShelf** into **Applications**. If you're upgrading, quit the previous version first.
 2. Launch ClipShelf and look for its icon in the menu bar. Copy a sentence, then copy a URL.
 3. In the app where you want the sentence, press <kbd>⇧⌘V</kbd> and type a few words from it. Click the result or use <kbd>↑</kbd> <kbd>↓</kbd> and press <kbd>Return</kbd>.
 4. The panel closes with the sentence back on your clipboard. Press <kbd>⌘V</kbd> to paste it.
 
-> The v1.4.5 app is ad hoc signed and has not been notarized by Apple. The [release page](https://github.com/shiaho777/clipshelf/releases/tag/v1.4.5) lists the SHA-256 checksum for the DMG.
+> The v1.4.6 app is ad hoc signed and has not been notarized by Apple. The [release page](https://github.com/shiaho777/clipshelf/releases/tag/v1.4.6) lists the SHA-256 checksum for the DMG.
 
 ### Remember the app but not the words?
 

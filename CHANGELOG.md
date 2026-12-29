@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.4.6] - 2026-12-29
+
+### Changed
+- Redesigned the app icon with a solid blue background, a folded corner and a simplified clipboard for small sizes.
+- Updated the README banner and both localized history screenshots. The download links now point to 1.4.6.
+
 ## [1.4.5] - 2026-12-29
 
 ### Changed

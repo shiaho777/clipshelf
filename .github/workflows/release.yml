@@ -59,7 +59,7 @@ jobs:
             DEVELOPMENT_TEAM="$NOTARY_TEAM_ID" \
             CODE_SIGN_IDENTITY="Developer ID Application"
 
-      - name: Build Release (unsigned)
+      - name: Build Release (ad hoc)
         if: env.CERTIFICATE_P12 == ''
         env:
           CERTIFICATE_P12: ${{ secrets.CERTIFICATE_P12 }}
@@ -72,6 +72,7 @@ jobs:
             -destination 'platform=macOS' \
             MARKETING_VERSION="${{ steps.version.outputs.VERSION }}" \
             CODE_SIGNING_ALLOWED=NO
+          codesign --force --sign - --options runtime --timestamp=none build/DerivedData/Build/Products/Release/ClipShelf.app
 
       - name: Run Tests
         run: |
@@ -88,6 +89,7 @@ jobs:
 
           mkdir -p build/dmg
           cp -R "$APP_PATH" build/dmg/
+          codesign --verify --strict --deep build/dmg/ClipShelf.app
           ln -s /Applications build/dmg/Applications
 
           hdiutil create -volname "ClipShelf" \
