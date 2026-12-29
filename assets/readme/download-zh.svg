@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="232" height="62" viewBox="0 -3 232 62" role="img" aria-labelledby="title">
+  <title id="title">下载 DMG</title>
+  <rect width="232" height="56" rx="15" fill="#0969da"/>
+  <g transform="translate(43 16)" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M12 3v12m-5-5 5 5 5-5M3 15v4a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-4"/></g>
+  <text x="78" y="35" font-family="-apple-system, BlinkMacSystemFont, Helvetica, Arial, PingFang SC, sans-serif" font-weight="600" font-size="19" fill="#ffffff">下载 DMG</text>
+</svg>

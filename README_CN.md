@@ -1,127 +1,98 @@
-# ClipShelf
+<div align="center">
+  <h1><img src="assets/readme/clipshelf.svg" width="100%" alt="ClipShelf"></h1>
+  <h3>从 Mac 菜单栏找回复制过的内容</h3>
+  <p>按 <kbd>⇧⌘V</kbd> 搜索文字、图片和文件。选中记录后，回到原应用按 <kbd>⌘V</kbd> 粘贴。</p>
+  <p><a href="README.md">English</a> &nbsp;·&nbsp; <b>简体中文</b></p>
+  <p>
+    <a href="https://github.com/shiaho777/clipshelf/releases/latest"><img src="https://img.shields.io/github/v/release/shiaho777/clipshelf?color=0969da" alt="最新版本"></a>
+    <a href="#安装与使用"><img src="https://img.shields.io/badge/macOS-13%2B-212936?logo=apple&amp;logoColor=white" alt="macOS 13 及以上"></a>
+    <a href="https://github.com/shiaho777/clipshelf/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/shiaho777/clipshelf/ci.yml?branch=main&amp;label=CI" alt="构建与测试"></a>
+  </p>
+  <p>
+    <a href="https://github.com/shiaho777/clipshelf/releases/download/v1.4.5/ClipShelf-1.4.5.dmg"><img src="assets/readme/download-zh.svg" width="218" alt="下载 ClipShelf 1.4.5 DMG"></a>
+    <a href="https://github.com/shiaho777/clipshelf/releases"><img src="assets/readme/releases-zh.svg" width="218" alt="查看全部版本"></a>
+  </p>
+  <p><sub>v1.4.5 &nbsp;·&nbsp; Apple Silicon &nbsp;·&nbsp; macOS 13 及以上</sub></p>
+  <p><a href="#安装与使用">快速上手</a> &nbsp;·&nbsp; <a href="#新增与整理">新增</a> &nbsp;·&nbsp; <a href="#复制格式与规则">格式与规则</a> &nbsp;·&nbsp; <a href="#隐私与备份">备份</a></p>
+</div>
 
 <p align="center">
-  macOS 菜单栏剪贴板历史。<br>
-  复制时处理 · 本地搜索 · 按应用调整复制格式
+  <img src="assets/readme/zh-history.png" width="384" alt="浅色主面板，显示置顶的评审时间、消息、应用图标、色值和网址">
+  <img src="assets/readme/zh-search.png" width="384" alt="深色主面板，搜索“设计”后高亮显示来自备忘录、信息和邮件的四条结果">
 </p>
 
-[English](README.md)
+## 安装与使用
 
----
+1. 下载 [ClipShelf-1.4.5.dmg](https://github.com/shiaho777/clipshelf/releases/download/v1.4.5/ClipShelf-1.4.5.dmg)，打开后把 **ClipShelf** 拖到 **应用程序**。如果正在升级，先退出旧版。
+2. 打开 ClipShelf，在菜单栏找到它的图标。照常复制一段文字，再复制一个网址。
+3. 在要粘贴的应用中按 <kbd>⇧⌘V</kbd>，输入刚才那段文字里的几个字。点击结果，或用 <kbd>↑</kbd> <kbd>↓</kbd> 选中后按 <kbd>Return</kbd>。
+4. 面板关闭，刚选的文字已复制到剪贴板。按 <kbd>⌘V</kbd> 粘贴。
 
-<table align="center">
-  <tr>
-    <td align="center" width="33%">
-      <img src="assets/screenshot-history.png" alt="历史列表" />
-      <br />
-      <sub><b>历史</b> — 来源应用、脱敏密钥</sub>
-    </td>
-    <td align="center" width="33%">
-      <img src="assets/screenshot-search.png" alt="搜索与筛选" />
-      <br />
-      <sub><b>搜索</b> — 模糊搜索 + 应用筛选</sub>
-    </td>
-    <td align="center" width="33%">
-      <img src="assets/screenshot-settings-general.png" alt="设置·通用" />
-      <br />
-      <sub><b>设置 · 通用</b> — 快捷键、历史上限、自动清理</sub>
-    </td>
-  </tr>
-  <tr>
-    <td align="center" width="33%">
-      <img src="assets/screenshot-settings-rules.png" alt="设置·规则" />
-      <br />
-      <sub><b>设置 · 规则</b> — 复制时处理、可试运行</sub>
-    </td>
-    <td align="center" width="33%">
-      <img src="assets/screenshot-settings-data.png" alt="设置·数据" />
-      <br />
-      <sub><b>设置 · 数据</b> — 备份与导入</sub>
-    </td>
-    <td align="center" width="33%">
-      <img src="assets/screenshot-settings-about.png" alt="设置·关于" />
-      <br />
-      <sub><b>设置 · 关于</b> — 版本、更新、链接</sub>
-    </td>
-  </tr>
-</table>
+> v1.4.5 使用本地临时签名，未经 Apple 公证。可在[发布页](https://github.com/shiaho777/clipshelf/releases/tag/v1.4.5)核对安装包的 SHA-256。
 
+### 只记得在哪个应用里复制过？
 
-## 它做什么
+点 **来源** 选取应用，或切到 **文字**、**图片** 缩小范围。ClipShelf 会在本机识别图片里的文字，搜截图中的一句话也能找到原图。搜索范围包括较早的历史记录。
 
-ClipShelf 保存可搜索的剪贴板历史，并在入库前可选地运行规则。选中记录后，ClipShelf 会将内容复制到剪贴板并返回原应用。
+| 想做什么 | 在主面板中操作 |
+| --- | --- |
+| 快速查看全文或大图 | 右键选择 **预览**，或在列表中选中记录后按空格 |
+| 留住常用内容 | 右键选择 **置顶**，让记录留在列表顶部 |
+| 整理一行压缩过的 JSON | 右键选择 **转换 → 格式化 JSON**，结果会复制到剪贴板 |
+| 对比两版文字 | 点 **多选**，勾选两条文字记录，再点 **对比** |
+| 一次复制多段文字 | 点 **多选**，勾选记录后点 **合并复制**。各段按列表顺序分行排列 |
 
-本地工具，无需账号。历史只保存在本机。
+## 新增与整理
 
-## 功能
+下次开会要用的议程，可以提前存进历史记录，**当前剪贴板的内容不会被替换**。
 
-### 剪贴板历史
-- 文本、富文本、图片、文件路径
-- 置顶
-- 模糊搜索与全文搜索（SQLite FTS）
-- 热/冷分层加载，历史量大时仍保持响应
+1. 在主面板点 **新增** 或按 <kbd>⌘N</kbd>。
+2. 在 **文字** 中输入多行内容，或切到 **图片**，选择、拖入或粘贴一张不超过 64 MB 的图片。
+3. 点 **添加到历史记录** 或按 <kbd>⌘Return</kbd>。保存后，面板会回到 **全部** 并选中新记录。
 
-### 复制时规则
-- 去除常见 URL 追踪参数
-- 标记敏感内容（银行卡、API Key、私钥等），可设过期
-- 自定义规则：正则、来源应用、内容类型，或沙箱 JavaScript
+<p align="center">
+  <img src="assets/readme/zh-add.png" width="380" alt="新增历史记录窗口，文字页中已填入周四设计评审议程">
+  <img src="assets/readme/zh-data.png" width="380" alt="设置中的数据页，可导出紧凑备份，或导入 ClipShelf、Maccy 和 Alfred 的历史">
+</p>
 
-### 从历史记录复制
-- 点击记录或选中后按回车即可复制。在「设置 → 通用」中开启「按应用调整复制格式」后，ClipShelf 会根据打开面板前使用的应用调整格式。例如，从 Obsidian 打开面板时，复制网址会得到 Markdown 链接。
-- 关闭该开关可原样复制历史记录，保留富文本格式。
-- 需要纯文本时，右键选择“复制为纯文本”，或按住 Option 点击记录。
+在 **设置 → 通用** 调整 **历史记录上限** 和 **自动清理**。如果想减少常驻内存，可以调小 **内存热窗口**。它只决定内存里保留多少条近期记录，较早的记录仍能搜到。
 
-### 其它
-- 菜单栏应用，默认全局快捷键 `⌘⇧V`
-- 图片 OCR（设备端 Vision）
-- 点击**新增**（⌘N），可输入文字，也可选择、拖入或粘贴图片。点击**添加到历史记录**后，系统剪贴板内容保持不变。
-- 导入 / 导出
-- 中英文界面
+## 复制格式与规则
 
-## 安装
+在 **设置 → 通用** 开启 **按应用调整复制格式**。从历史记录复制时，ClipShelf 会根据打开面板前使用的应用选择格式。
 
-从最新 [GitHub Release](https://github.com/shiaho777/clipshelf/releases/latest) 下载 DMG。
+| 想要的格式 | 怎么做 |
+| --- | --- |
+| Markdown 链接 | 从 Obsidian 打开面板，复制网址会得到 `[developer.apple.com](https://developer.apple.com/design/)` |
+| 保留原格式 | 关闭这个开关。网址仍是 `https://developer.apple.com/design/`，富文本保留原有样式 |
+| 临时复制纯文本 | 按住 <kbd>Option</kbd> 点击记录，或右键选择 **复制为纯文本** |
 
-1. 打开 DMG，将 **ClipShelf** 拖到 **应用程序**
-2. 启动 ClipShelf
+规则会在内容存入历史记录前生效。打开 **设置 → 规则**，在 **测试规则** 中输入 `https://example.com/?utm_source=mail`，点击 **运行测试**。启用 **清除 URL 追踪参数** 后，结果会变成 `https://example.com/`。
 
-若提示**已损坏**，在终端执行：
+<p align="center">
+  <img src="assets/readme/zh-general.png" width="384" alt="通用设置中的主面板快捷键、历史记录上限、内存热窗口和按应用调整复制格式">
+  <img src="assets/readme/zh-rules.png" width="384" alt="规则设置中的内置规则、添加规则和测试规则入口">
+</p>
 
-```bash
-xattr -cr /Applications/ClipShelf.app
-```
+点 **添加规则**，可以按来源应用、内容类型或正则表达式匹配记录，再自动置顶、替换文字或丢弃。更复杂的处理可用[沙箱 JavaScript 脚本](docs/SCRIPTING.md)。
 
-然后再打开。需要 macOS 13+。
+## 隐私与备份
 
+- 历史保存在本机的 `~/Library/Application Support/ClipShelf/`。无需账号，无云同步或遥测。
+- 默认跳过 1Password、Bitwarden 等密码管理器。内置的 **检测敏感内容** 规则会给识别出的敏感记录设置 60 秒有效期。标记为敏感的文字在写入数据库前会加密。
+- 换 Mac 时，在 **设置 → 数据** 导出 `.csb` 或 `.clipbackup`，再到新 Mac 上选择 **导入备份**。也可以从 Maccy 或 Alfred 导入历史。
+- 需要在其他工具中阅读或整理记录时，可导出 CSV 或 Markdown。导出文件可能包含私人内容，请妥善保管。
 
-## 使用
+## 从源码构建
 
-1. 启动 ClipShelf — 图标出现在菜单栏
-2. 正常复制 — 内容进入历史
-3. 按 `⌘⇧V` 打开面板，点击记录，或用方向键选中后按回车复制。
-4. 在目标应用中按 `⌘V` 粘贴。
-
-## 隐私
-
-- 历史只保存在本机（`~/Library/Application Support/ClipShelf/`）
-- 无账号、无云同步、无遥测
-- 默认排除密码管理器
-
-若系统拦截或提示已损坏，是下载带来的本地隔离属性，不是远程访问。用上面的 `xattr` 命令清除即可。
-
-
-## 开发
-
-需要 macOS 13+、Xcode 15+、[XcodeGen](https://github.com/yonaskolb/XcodeGen)。
+安装 Xcode 和 [XcodeGen](https://github.com/yonaskolb/XcodeGen)，在 macOS 上运行以下命令。
 
 ```bash
 git clone https://github.com/shiaho777/clipshelf.git
 cd clipshelf
 xcodegen generate
-xcodebuild -scheme ClipShelf -configuration Release build
-xcodebuild test -scheme ClipShelfTests -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO
+xcodebuild build -project ClipShelf.xcodeproj -scheme ClipShelf -configuration Release -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO
+xcodebuild test -project ClipShelf.xcodeproj -scheme ClipShelfTests -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO
 ```
 
-## 许可证
-
-MIT — 见 [LICENSE](LICENSE)。
+[更新日志](CHANGELOG.md) · [参与贡献](CONTRIBUTING.md) · [反馈问题](https://github.com/shiaho777/clipshelf/issues) · [MIT 许可证](LICENSE)

@@ -1,145 +1,98 @@
+<div align="center">
+  <h1><img src="assets/readme/clipshelf.svg" width="100%" alt="ClipShelf"></h1>
+  <h3>Clipboard history in your Mac menu bar</h3>
+  <p>Press <kbd>⇧⌘V</kbd> to find text, images or files. Pick an item, then press <kbd>⌘V</kbd> to paste it.</p>
+  <p><b>English</b> &nbsp;·&nbsp; <a href="README_CN.md">简体中文</a></p>
+  <p>
+    <a href="https://github.com/shiaho777/clipshelf/releases/latest"><img src="https://img.shields.io/github/v/release/shiaho777/clipshelf?color=0969da" alt="Latest release"></a>
+    <a href="#quick-start"><img src="https://img.shields.io/badge/macOS-13%2B-212936?logo=apple&amp;logoColor=white" alt="macOS 13+"></a>
+    <a href="https://github.com/shiaho777/clipshelf/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/shiaho777/clipshelf/ci.yml?branch=main&amp;label=CI" alt="Build and tests"></a>
+  </p>
+  <p>
+    <a href="https://github.com/shiaho777/clipshelf/releases/download/v1.4.5/ClipShelf-1.4.5.dmg"><img src="assets/readme/download-en.svg" width="218" alt="Download ClipShelf 1.4.5 DMG"></a>
+    <a href="https://github.com/shiaho777/clipshelf/releases"><img src="assets/readme/releases-en.svg" width="218" alt="All releases"></a>
+  </p>
+  <p><sub>v1.4.5 &nbsp;·&nbsp; Apple Silicon &nbsp;·&nbsp; macOS 13+</sub></p>
+  <p><a href="#quick-start">Start</a> &nbsp;·&nbsp; <a href="#add-and-organize">Add</a> &nbsp;·&nbsp; <a href="#formatting-and-rules">Rules</a> &nbsp;·&nbsp; <a href="#privacy-and-backups">Backups</a></p>
+</div>
+
 <p align="center">
-  <img src="assets/icon.png" width="128" height="128" alt="ClipShelf">
+  <img src="assets/readme/en-history.png" width="384" alt="Light panel showing a pinned meeting time, a message, an app icon, a color and a URL">
+  <img src="assets/readme/en-search.png" width="384" alt="Dark panel with six matches for design highlighted across Notes, Mail, Safari and Messages">
 </p>
 
-<h1 align="center">ClipShelf</h1>
+## Quick start
+
+1. Download [ClipShelf-1.4.5.dmg](https://github.com/shiaho777/clipshelf/releases/download/v1.4.5/ClipShelf-1.4.5.dmg), open it and drag **ClipShelf** into **Applications**. If you're upgrading, quit the previous version first.
+2. Launch ClipShelf and look for its icon in the menu bar. Copy a sentence, then copy a URL.
+3. In the app where you want the sentence, press <kbd>⇧⌘V</kbd> and type a few words from it. Click the result or use <kbd>↑</kbd> <kbd>↓</kbd> and press <kbd>Return</kbd>.
+4. The panel closes with the sentence back on your clipboard. Press <kbd>⌘V</kbd> to paste it.
+
+> The v1.4.5 app is ad hoc signed and has not been notarized by Apple. The [release page](https://github.com/shiaho777/clipshelf/releases/tag/v1.4.5) lists the SHA-256 checksum for the DMG.
+
+### Remember the app but not the words?
+
+Choose an app under **Source**, or switch to **Text** or **Image** to narrow the list. ClipShelf recognizes text in images on your Mac, so a phrase from a screenshot can bring back the original image. Search includes older entries, too.
+
+| To do this | In the main panel |
+| --- | --- |
+| Preview a long note or image | Right-click and choose **Preview**, or press Space with a row selected and the search field out of focus. |
+| Keep an item at the top | Right-click it and choose **Pin**. |
+| Reformat minified JSON | Right-click and choose **Transform → Format JSON** to copy the formatted result. |
+| Compare two drafts | Click **Multi-select**, select two text entries and click **Compare**. |
+| Copy several passages together | Click **Multi-select**, choose the entries and click **Merge & Copy**. The passages appear on separate lines in list order. |
+
+## Add and organize
+
+Save an agenda for your next meeting **without replacing what's on your clipboard**.
+
+1. Click **Add** in the main panel or press <kbd>⌘N</kbd>.
+2. Type a note under **Text**, or switch to **Image** to choose, drop or paste an image up to 64 MB.
+3. Click **Add to History** or press <kbd>⌘Return</kbd>. ClipShelf returns to **All** with the new item selected.
 
 <p align="center">
-  macOS menu bar clipboard history.<br>
-  Rules on copy · local search · app-aware formatting
+  <img src="assets/readme/en-add.png" width="380" alt="Add to History with a Thursday design review agenda in the text editor">
+  <img src="assets/readme/en-data.png" width="380" alt="Data settings with compact backup export and imports from ClipShelf, Maccy and Alfred">
 </p>
+
+Under **Settings → General**, adjust **History Limit** and **Auto Cleanup**. To keep fewer recent entries in memory, lower **Memory Hot Window**. Older entries remain searchable.
+
+## Formatting and rules
+
+Turn on **App-aware Copy** in **Settings → General**. When you copy an item from history, ClipShelf formats it for the app you were using just before opening the panel.
+
+| Desired format | How to get it |
+| --- | --- |
+| Markdown link | Open the panel from Obsidian. Copying a URL gives you `[developer.apple.com](https://developer.apple.com/design/)`. |
+| Saved formatting | Turn the switch off. The URL stays `https://developer.apple.com/design/` and rich text keeps its styling. |
+| Plain text just this once | <kbd>Option</kbd>-click an item or right-click and choose **Copy as Plain Text**. |
+
+Rules run before ClipShelf saves an item to history. In **Settings → Rules**, enter `https://example.com/?utm_source=mail` under **Test Rules** and click **Run Test**. With **Strip URL Tracking** enabled, the result is `https://example.com/`.
 
 <p align="center">
-  <a href="README_CN.md">中文文档</a>
+  <img src="assets/readme/en-general.png" width="384" alt="General settings with the panel shortcut, history limit, memory hot window and App-aware Copy">
+  <img src="assets/readme/en-rules.png" width="384" alt="Rules settings with built-in rules, Add Rule and Test Rules">
 </p>
 
----
+Choose **Add Rule** to match a source app, content type or regular expression. You can pin a match, replace text or discard the item. For custom processing, see the [sandboxed JavaScript guide](docs/SCRIPTING.md).
 
-<table align="center">
-  <tr>
-    <td align="center" width="33%">
-      <img src="assets/screenshot-history.png" alt="History list" />
-      <br />
-      <sub><b>History</b> — source apps, masked secrets</sub>
-    </td>
-    <td align="center" width="33%">
-      <img src="assets/screenshot-search.png" alt="Search and filters" />
-      <br />
-      <sub><b>Search</b> — fuzzy search with app filters</sub>
-    </td>
-    <td align="center" width="33%">
-      <img src="assets/screenshot-settings-general.png" alt="Settings General" />
-      <br />
-      <sub><b>Settings · General</b> — shortcut, history limit, auto-cleanup</sub>
-    </td>
-  </tr>
-  <tr>
-    <td align="center" width="33%">
-      <img src="assets/screenshot-settings-rules.png" alt="Settings Rules" />
-      <br />
-      <sub><b>Settings · Rules</b> — rules on copy, test drive</sub>
-    </td>
-    <td align="center" width="33%">
-      <img src="assets/screenshot-settings-data.png" alt="Settings Data" />
-      <br />
-      <sub><b>Settings · Data</b> — backup, importers</sub>
-    </td>
-    <td align="center" width="33%">
-      <img src="assets/screenshot-settings-about.png" alt="Settings About" />
-      <br />
-      <sub><b>Settings · About</b> — version, updates, links</sub>
-    </td>
-  </tr>
-</table>
+## Privacy and backups
 
+- History stays on your Mac in `~/Library/Application Support/ClipShelf/`. No account, cloud sync or telemetry.
+- ClipShelf skips several password managers by default, including 1Password and Bitwarden. The built-in **Detect Sensitive Content** rule sets a 60-second expiry on matches. ClipShelf encrypts text marked as sensitive before writing it to the database.
+- Moving to another Mac? In **Settings → Data**, export a `.csb` or `.clipbackup` file. Choose **Import Backup** on the new Mac. You can also import history from Maccy or Alfred.
+- Export CSV or Markdown to work with entries in other tools. Keep exported files private as they may contain sensitive information.
 
-## What it does
+## Build from source
 
-ClipShelf keeps a searchable history of what you copy, and applies optional rules before items are stored. Selecting a history entry copies it and returns you to the previous app.
-
-It is a local utility. No account is required. History stays on this Mac.
-
-## Features
-
-### Clipboard history
-- Text, rich text, images, and file paths
-- Pin important items
-- Fuzzy search and full-text search (SQLite FTS)
-- Hot/cold loading so large histories stay responsive
-
-### Rules on copy
-- Strip common URL tracking parameters
-- Flag sensitive content (cards, API keys, private keys) with optional expiry
-- Custom rules: regex, source app, content type, or sandboxed JavaScript
-
-### Copy from history
-- Click an entry or select it and press Return to copy. Enable **App-aware Copy** in **Settings → General** to adapt the format for the app you used before opening the panel. For example, copying a URL from the panel while using Obsidian produces a Markdown link.
-- Turn this setting off to copy the saved content with its original rich text formatting.
-- For plain text, Option-click the entry or choose **Copy as Plain Text** from its context menu.
-
-### Other
-- Menu bar app with global hotkey (`⌘⇧V` by default)
-- OCR for images (on-device Vision)
-- Use **Add** (⌘N) to type text, choose or drop an image, or paste one from the clipboard. **Add to History** saves it without changing the system clipboard.
-- Import / export
-- Chinese and English UI
-
-## Install
-
-Download the DMG from the latest [GitHub Release](https://github.com/shiaho777/clipshelf/releases/latest).
-
-1. Open the DMG and drag **ClipShelf** to **Applications**
-2. Launch ClipShelf
-
-If macOS says the app is **damaged**, run in Terminal:
-
-```bash
-xattr -cr /Applications/ClipShelf.app
-```
-
-Then open it again. Requires macOS 13+.
-
-
-## Usage
-
-1. Launch ClipShelf — it appears in the menu bar
-2. Copy as usual — items are stored in history
-3. Press `⌘⇧V` to open the panel, then click a result or select it and press Return to copy.
-4. Press `⌘V` in the destination app to paste.
-
-## Privacy
-
-- History stays on this Mac (`~/Library/Application Support/ClipShelf/`)
-- No account, no cloud sync, no telemetry
-- Password managers are excluded by default
-
-If Gatekeeper blocks or marks the app as damaged, that is a local quarantine flag from the download, not remote access. Clear it with the `xattr` command above.
-
-
-## Development
-
-Requires macOS 13+, Xcode 15+, [XcodeGen](https://github.com/yonaskolb/XcodeGen).
+Install Xcode and [XcodeGen](https://github.com/yonaskolb/XcodeGen), then run these commands on macOS.
 
 ```bash
 git clone https://github.com/shiaho777/clipshelf.git
 cd clipshelf
 xcodegen generate
-xcodebuild -scheme ClipShelf -configuration Release build
-xcodebuild test -scheme ClipShelfTests -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO
+xcodebuild build -project ClipShelf.xcodeproj -scheme ClipShelf -configuration Release -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO
+xcodebuild test -project ClipShelf.xcodeproj -scheme ClipShelfTests -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO
 ```
 
-```
-Sources/
-├── main.swift                    # App entry, panel, hotkeys
-├── ClipboardManager.swift        # History facade / coordination
-├── ClipboardMonitor.swift        # Pasteboard polling
-├── ClipboardRuleEngine.swift     # Rules on capture
-├── ClipboardPasteboardWriter.swift # Copy saved items to the clipboard
-├── SQLiteHistoryStore.swift      # Persistence + FTS
-├── MenuBarView.swift             # Main UI
-└── ...
-```
-
-## License
-
-MIT — see [LICENSE](LICENSE).
+[Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Report an issue](https://github.com/shiaho777/clipshelf/issues) · [MIT license](LICENSE)
