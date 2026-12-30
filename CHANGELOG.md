@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.4.7] - 2026-12-31
+
+### Fixed
+- Restored automatic paste when clicking a history item or pressing Return. Enable Accessibility for ClipShelf to use it, or turn off Auto-Paste in Settings → General to keep copy-only behavior.
+- Auto-Paste waits for the panel to close and the original app to regain focus. It skips pasting if the clipboard changes, another app takes focus or secure input is active.
+- A normal click no longer falls back to plain text because of an unrelated Option key state. Option-click, Shift-Return and explicit copy commands still copy without pasting.
+
 ## [1.4.6] - 2026-12-29
 
 ### Changed

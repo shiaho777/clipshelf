@@ -147,7 +147,7 @@
 "onboarding.step2.title" = "Instant Search";
 "onboarding.step2.desc" = "Type to fuzzy-search your history. Use app: or type: prefixes for advanced filtering.";
 "onboarding.step3.title" = "Keyboard First";
-"onboarding.step3.desc" = "Use arrows to navigate, Tab to filter and Space to preview. Press Return to copy, then ⌘V to paste.";
+"onboarding.step3.desc" = "Use arrows to navigate, Tab to filter and Space to preview. Press Return to paste automatically, or ⌘V after copying without permission.";
 "onboarding.next" = "Next";
 "onboarding.done" = "Get Started";
 
@@ -239,3 +239,10 @@
 "update.install" = "Install";
 "update.installHint" = "The disk image opens in Finder — drag ClipShelf into Applications to replace the current version.";
 "update.retry" = "Retry";
+"paste.auto" = "Auto-Paste";
+"paste.auto.description" = "Click an item or press Return to paste into the previous app.";
+"paste.copyOnly" = "Click to copy, then press ⌘V.";
+"paste.access" = "Allow ClipShelf in Accessibility to paste automatically.";
+"paste.authorize" = "Allow Auto-Paste";
+"paste.changed" = "The clipboard changed. Auto-paste was cancelled.";
+"paste.manual" = "Copied. Check the destination and press ⌘V to paste.";

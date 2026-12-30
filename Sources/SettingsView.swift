@@ -64,6 +64,7 @@ struct SettingsGeneralSectionPanel: View {
                     .fixedSize()
                 }
                 HotKeyRecorderView(hotKey: $hotKeyManager.mainHotKey)
+                AutoPasteControl(inSettings: true)
             }
             .onAppear {
                 settingsVM.loadLaunchAtLoginPreferenceIfNeeded()
@@ -333,5 +334,46 @@ struct SettingsAboutSectionPanel: View {
             .padding(.vertical, 8)
         }
         .buttonStyle(ShelfButtonStyle())
+    }
+}
+
+struct AutoPasteControl: View {
+    let inSettings: Bool
+    @ObservedObject private var lang = LanguageManager.shared
+    @AppStorage(AutoPaste.key) private var enabled = true
+    @State private var trusted = false
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if inSettings {
+                SettingsRow(
+                    label: lang.l("paste.auto"), icon: "doc.on.clipboard",
+                    caption: lang.l(enabled ? "paste.auto.description" : "paste.copyOnly")
+                ) {
+                    Toggle("", isOn: $enabled).labelsHidden()
+                }
+            }
+            if enabled && !trusted {
+                HStack(spacing: 6) {
+                    Text(lang.l(inSettings ? "paste.access" : "paste.copyOnly"))
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                    Button(lang.l("paste.authorize")) {
+                        AutoPaste.openAccessibilitySettings()
+                    }
+                    .controlSize(.small)
+                    .fixedSize()
+                }
+                .padding(.horizontal, 14)
+                .padding(.bottom, inSettings ? 10 : 6)
+                .padding(.top, inSettings ? 0 : 6)
+            }
+        }
+        .onAppear { trusted = AXIsProcessTrusted() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            trusted = AXIsProcessTrusted()
+        }
     }
 }

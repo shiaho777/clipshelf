@@ -18,6 +18,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var clipboardManager: ClipboardManager!
     let hotKeyManager = HotKeyManager.shared
     private var panelTarget: NSRunningApplication?
+    private var pendingPaste: Task<Void, Never>?
 #if canImport(Sparkle)
     private let updaterController = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: nil, userDriverDelegate: nil)
 #endif
@@ -125,8 +126,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let hostingView = NSHostingView(
             rootView: MenuBarView(
                 clipboardManager: clipboardManager,
-                onCopy: { [weak self] item, plain in
-                    self?.copyFromPanel(item, asPlainText: plain) ?? false
+                onAction: { [weak self] item, action in
+                    self?.copyFromPanel(item, action: action) ?? false
                 },
                 navigation: navigation
             )
@@ -206,6 +207,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             panel.makeKeyAndOrderFront(nil)
             return
         }
+        pendingPaste?.cancel()
+        pendingPaste = nil
         let front = NSWorkspace.shared.frontmostApplication
         panelTarget = front?.processIdentifier == ProcessInfo.processInfo.processIdentifier ? nil : front
         FrontmostAppInfo.shared.bundleID = panelTarget?.bundleIdentifier
@@ -258,7 +261,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
-    private func hidePanel() {
+    private func hidePanel(afterClose: (() -> Void)? = nil) {
         guard let panel, panel.isVisible, !isPanelAnimating else { return }
         isPanelAnimating = true
         savePanelSize(panel.frame.size)
@@ -285,6 +288,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 if self.pendingSettings {
                     self.pendingSettings = false
                     self.openSettings()
+                } else {
+                    afterClose?()
                 }
             }
         })
@@ -302,16 +307,47 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         clipboardManager.releaseUnusedMemory()
     }
 
-    private func copyFromPanel(_ item: ClipboardItem, asPlainText: Bool) -> Bool {
-        let previousApp = panelTarget
+    private func copyFromPanel(_ item: ClipboardItem, action: PanelAction) -> Bool {
+        guard panel?.isVisible == true, !isPanelAnimating else { return false }
+        let target = panelTarget
         guard clipboardManager.copyToClipboard(
-            item, asPlainText: asPlainText, formattingFor: previousApp?.bundleIdentifier
+            item, asPlainText: action == .copyPlainText, formattingFor: target?.bundleIdentifier
         ) else { return false }
-        hidePanel()
-        if NSApp.isActive {
-            previousApp?.activate(options: .activateIgnoringOtherApps)
+
+        let count = clipboardManager.pasteboardChangeCount
+        if let target, !target.isTerminated,
+           action.shouldPaste(enabled: AutoPaste.enabled, trusted: AXIsProcessTrusted()) {
+            let request = PanelPaste(targetPID: target.processIdentifier, changeCount: count)
+            hidePanel { [weak self] in
+                self?.pasteAfterClosing(request, target: target)
+            }
+        } else {
+            hidePanel()
         }
+        if NSApp.isActive { target?.activate(options: .activateIgnoringOtherApps) }
         return true
+    }
+
+    private func pasteAfterClosing(_ request: PanelPaste, target: NSRunningApplication) {
+        pendingPaste = Task { @MainActor [weak self] in
+            guard let self else { return }
+            let result = await request.deliver(
+                frontmost: { NSWorkspace.shared.frontmostApplication?.processIdentifier },
+                targetRunning: { !target.isTerminated },
+                currentChangeCount: { self.clipboardManager.pasteboardChangeCount },
+                canPost: { AutoPaste.enabled && AXIsProcessTrusted() && !IsSecureEventInputEnabled() },
+                send: PanelPaste.postCommandV
+            )
+            guard !Task.isCancelled else { return }
+            self.pendingPaste = nil
+            switch result {
+            case .sent, .cancelled: break
+            case .clipboardChanged:
+                UserNotifier.shared.show(LanguageManager.shared.l("paste.changed"), kind: .warning)
+            case .manual:
+                UserNotifier.shared.show(LanguageManager.shared.l("paste.manual"), kind: .warning)
+            }
+        }
     }
 
     private func renderPreviewImages(to directory: String) {
@@ -375,6 +411,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     
 
     func applicationWillTerminate(_ notification: Notification) {
+        pendingPaste?.cancel()
         if let panel, panel.isVisible { savePanelSize(panel.frame.size) }
         clipboardManager?.prepareForTermination()
     }

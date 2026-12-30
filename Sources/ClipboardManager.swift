@@ -79,6 +79,7 @@ class ClipboardManager: ObservableObject {
     )
 
     private let pasteboard: NSPasteboard
+    var pasteboardChangeCount: Int { pasteboard.changeCount }
     private var startupMaintenance: Task<Void, Never>?
     private var cleanupTimer: Timer?
     private var cachedExcludedBundleIDs: Set<String> = ClipboardManager.defaultExcludedBundleIDs

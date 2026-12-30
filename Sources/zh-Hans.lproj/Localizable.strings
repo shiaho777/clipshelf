@@ -147,7 +147,7 @@
 "onboarding.step2.title" = "即时搜索";
 "onboarding.step2.desc" = "输入关键词模糊搜索历史记录，支持 app: 和 type: 前缀进行高级过滤。";
 "onboarding.step3.title" = "键盘优先";
-"onboarding.step3.desc" = "方向键选择，Tab 切换筛选，空格预览。回车复制后，按 ⌘V 粘贴。";
+"onboarding.step3.desc" = "方向键选择，Tab 切换筛选，空格预览。回车自动粘贴，未授权时按 ⌘V 粘贴。";
 "onboarding.next" = "下一步";
 "onboarding.done" = "开始使用";
 
@@ -240,3 +240,10 @@
 "update.install" = "安装";
 "update.installHint" = "将在访达中打开磁盘映像，把 ClipShelf 拖入「应用程序」文件夹以替换当前版本。";
 "update.retry" = "重试";
+"paste.auto" = "自动粘贴";
+"paste.auto.description" = "点击记录或按回车，粘贴到原应用的输入框";
+"paste.copyOnly" = "点击仅复制，按 ⌘V 粘贴";
+"paste.access" = "请在“辅助功能”中允许 ClipShelf 自动粘贴。";
+"paste.authorize" = "授权自动粘贴";
+"paste.changed" = "剪贴板内容已更改，已取消自动粘贴。";
+"paste.manual" = "已复制。请确认输入位置后按 ⌘V 粘贴。";

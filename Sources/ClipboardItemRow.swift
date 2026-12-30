@@ -145,7 +145,7 @@ struct ClipboardItemRow: View {
     var image: NSImage? = nil
     var imageURL: URL? = nil
     var isFocused: Bool = false
-    let onCopy: (Bool) -> Void
+    let onAction: (PanelAction) -> Void
     let onPin: () -> Void
     let onDelete: () -> Void
     var onPreview: (() -> Void)? = nil
@@ -451,8 +451,7 @@ struct ClipboardItemRow: View {
             if let onSelect {
                 onSelect()
             } else {
-                let optionPressed = NSEvent.modifierFlags.contains(.option)
-                onCopy(optionPressed)
+                onAction(.click(NSApp.currentEvent))
             }
         }
         .contextMenu {
@@ -472,11 +471,11 @@ struct ClipboardItemRow: View {
                     Label(lang.l("biometric.unlockSensitive"), systemImage: "lock.open")
                 }
             } else {
-            Button { onCopy(false) } label: {
+            Button { onAction(.copy) } label: {
                 Label(lang.l("action.copy"), systemImage: "doc.on.doc")
             }
             if item.type != .image {
-                Button { onCopy(true) } label: {
+                Button { onAction(.copyPlainText) } label: {
                     Label(lang.l("action.copyPlain"), systemImage: "textformat")
                 }
             }

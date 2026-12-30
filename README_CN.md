@@ -1,7 +1,7 @@
 <div align="center">
   <h1><img src="assets/readme/clipshelf.svg" width="100%" alt="ClipShelf"></h1>
   <h3>从 Mac 菜单栏找回复制过的内容</h3>
-  <p>按 <kbd>⇧⌘V</kbd> 搜索文字、图片和文件。选中记录后，回到原应用按 <kbd>⌘V</kbd> 粘贴。</p>
+  <p>按 <kbd>⇧⌘V</kbd> 搜索文字、图片和文件。选中记录后可复制，授权后还能直接粘贴。</p>
   <p><a href="README.md">English</a> &nbsp;·&nbsp; <b>简体中文</b></p>
   <p>
     <a href="https://github.com/shiaho777/clipshelf/releases/latest"><img src="https://img.shields.io/github/v/release/shiaho777/clipshelf?color=0969da" alt="最新版本"></a>
@@ -9,10 +9,10 @@
     <a href="https://github.com/shiaho777/clipshelf/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/shiaho777/clipshelf/ci.yml?branch=main&amp;label=CI" alt="构建与测试"></a>
   </p>
   <p>
-    <a href="https://github.com/shiaho777/clipshelf/releases/download/v1.4.6/ClipShelf-1.4.6.dmg"><img src="assets/readme/download-zh.svg" width="218" alt="下载 ClipShelf 1.4.6 DMG"></a>
+    <a href="https://github.com/shiaho777/clipshelf/releases/download/v1.4.7/ClipShelf-1.4.7.dmg"><img src="assets/readme/download-zh.svg" width="218" alt="下载 ClipShelf 1.4.7 DMG"></a>
     <a href="https://github.com/shiaho777/clipshelf/releases"><img src="assets/readme/releases-zh.svg" width="218" alt="查看全部版本"></a>
   </p>
-  <p><sub>v1.4.6 &nbsp;·&nbsp; Apple Silicon &nbsp;·&nbsp; macOS 13 及以上</sub></p>
+  <p><sub>v1.4.7 &nbsp;·&nbsp; Apple Silicon &nbsp;·&nbsp; macOS 13 及以上</sub></p>
   <p><a href="#安装与使用">快速上手</a> &nbsp;·&nbsp; <a href="#新增与整理">新增</a> &nbsp;·&nbsp; <a href="#复制格式与规则">格式与规则</a> &nbsp;·&nbsp; <a href="#隐私与备份">备份</a></p>
 </div>
 
@@ -23,12 +23,18 @@
 
 ## 安装与使用
 
-1. 下载 [ClipShelf-1.4.6.dmg](https://github.com/shiaho777/clipshelf/releases/download/v1.4.6/ClipShelf-1.4.6.dmg)，打开后把 **ClipShelf** 拖到 **应用程序**。如果正在升级，先退出旧版。
+1. 下载 [ClipShelf-1.4.7.dmg](https://github.com/shiaho777/clipshelf/releases/download/v1.4.7/ClipShelf-1.4.7.dmg)，打开后把 **ClipShelf** 拖到 **应用程序**。如果正在升级，先退出旧版。
 2. 打开 ClipShelf，在菜单栏找到它的图标。照常复制一段文字，再复制一个网址。
-3. 在要粘贴的应用中按 <kbd>⇧⌘V</kbd>，输入刚才那段文字里的几个字。点击结果，或用 <kbd>↑</kbd> <kbd>↓</kbd> 选中后按 <kbd>Return</kbd>。
-4. 面板关闭，刚选的文字已复制到剪贴板。按 <kbd>⌘V</kbd> 粘贴。
+3. 点一下目标输入框，按 <kbd>⇧⌘V</kbd> 打开面板，输入刚才那段文字里的几个字。
+4. 点击结果，或用 <kbd>↑</kbd> <kbd>↓</kbd> 选中后按 <kbd>Return</kbd>。已授权自动粘贴时，文字会插入光标位置。未授权时，回到原应用按 <kbd>⌘V</kbd> 粘贴。
 
-> v1.4.6 使用本地临时签名，未经 Apple 公证。可在[发布页](https://github.com/shiaho777/clipshelf/releases/tag/v1.4.6)核对安装包的 SHA-256。
+### 点击记录直接粘贴
+
+**自动粘贴** 默认开启。如果面板显示 **授权自动粘贴**，点击它，在 macOS **系统设置 → 隐私与安全性 → 辅助功能** 中允许 ClipShelf。然后回到目标输入框，重新打开面板。
+
+如果只想复制，可以关闭 **设置 → 通用 → 自动粘贴**。临时只复制一次，右键选 **复制**。按住 <kbd>Option</kbd> 点击或按 <kbd>⇧Return</kbd> 可以只复制纯文本。
+
+> v1.4.7 使用本地临时签名，未经 Apple 公证。可在[发布页](https://github.com/shiaho777/clipshelf/releases/tag/v1.4.7)核对安装包的 SHA-256。
 
 ### 只记得在哪个应用里复制过？
 
@@ -70,7 +76,7 @@
 规则会在内容存入历史记录前生效。打开 **设置 → 规则**，在 **测试规则** 中输入 `https://example.com/?utm_source=mail`，点击 **运行测试**。启用 **清除 URL 追踪参数** 后，结果会变成 `https://example.com/`。
 
 <p align="center">
-  <img src="assets/readme/zh-general.png" width="384" alt="通用设置中的主面板快捷键、历史记录上限、内存热窗口和按应用调整复制格式">
+  <img src="assets/readme/zh-general.png" width="384" alt="通用设置中的主面板快捷键、自动粘贴、历史记录上限和按应用调整复制格式">
   <img src="assets/readme/zh-rules.png" width="384" alt="规则设置中的内置规则、添加规则和测试规则入口">
 </p>
 

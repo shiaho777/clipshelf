@@ -44,17 +44,17 @@ struct MenuBarView: View {
     @State private var cachedAppFilters: [FilterType] = []
     @FocusState private var isSearchFocused: Bool
     @Namespace private var filterAnimation
-    let onCopy: (ClipboardItem, Bool) -> Bool
+    let onAction: (ClipboardItem, PanelAction) -> Bool
     @EnvironmentObject private var frontmostApp: FrontmostAppInfo
 
     init(
         clipboardManager: ClipboardManager,
-        onCopy: @escaping (ClipboardItem, Bool) -> Bool = { _, _ in false },
+        onAction: @escaping (ClipboardItem, PanelAction) -> Bool = { _, _ in false },
         navigation: PanelNavigation = PanelNavigation()
     ) {
         self.navigation = navigation
         self.clipboardManager = clipboardManager
-        self.onCopy = onCopy
+        self.onAction = onAction
         _search = StateObject(wrappedValue: ClipboardPanelSearch(initialItems: clipboardManager.items))
     }
 
@@ -101,12 +101,12 @@ struct MenuBarView: View {
     
     private func confirmFocused(asPlainText: Bool = false) {
         guard let idx = focusedIndex, idx >= 0, idx < filteredItems.count else { return }
-        copyItem(filteredItems[idx], asPlainText: asPlainText)
+        perform(.selection(plainText: asPlainText), on: filteredItems[idx])
     }
 
-    private func copyItem(_ item: ClipboardItem, asPlainText: Bool = false) {
+    private func perform(_ action: PanelAction, on item: ClipboardItem) {
         withItemUnlocked(item) {
-            _ = onCopy(item, asPlainText)
+            _ = onAction(item, action)
         }
     }
 
@@ -182,7 +182,7 @@ struct MenuBarView: View {
             let mergedItem = clipboardManager.addTextItem(
                 content: merged, isSensitive: sensitive, expiresAt: selectedItems.compactMap(\.expiresAt).min()
             )
-            guard onCopy(mergedItem, false) else { return }
+            guard onAction(mergedItem, .copy) else { return }
             isMultiSelectMode = false
             selectedItemIDs.removeAll()
         }
@@ -221,9 +221,7 @@ struct MenuBarView: View {
             item: item,
             imageURL: imageURL,
             isFocused: isFocused,
-            onCopy: { asPlainText in
-                copyItem(item, asPlainText: asPlainText)
-            },
+            onAction: { perform($0, on: item) },
             onPin: {
                 withAnimation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.72)) {
                     clipboardManager.togglePin(item)
@@ -422,6 +420,7 @@ struct MenuBarView: View {
             .padding(.vertical, 6)
 
             Divider().opacity(0.6)
+            AutoPasteControl(inSettings: false)
             NoticeBanner()
 
             ScrollViewReader { proxy in
@@ -590,12 +589,12 @@ struct MenuBarView: View {
                 image: clipboardManager.resolvedImage(for: item),
                 imageURL: clipboardManager.imageFileURL(for: item)
             ) { itemToCopy in
-                onCopy(itemToCopy, false)
+                onAction(itemToCopy, .copy)
             }
         }
         .popupWindow(item: $editingItem, size: WindowLayout.editorSize) { item in
             EditSheet(item: item, clipboardManager: clipboardManager) { edited in
-                onCopy(edited, false)
+                onAction(edited, .copy)
             }
         }
         .popupWindow(isPresented: $showAddItem, size: WindowLayout.editorSize) {
