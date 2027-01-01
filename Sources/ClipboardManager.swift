@@ -433,33 +433,41 @@ class ClipboardManager: ObservableObject {
     }
 
     private var thumbnailPrefetch: Task<Void, Never>?
+    private var nextThumbnail: Task<Void, Never>?
 
     func cancelThumbnailPrefetch() {
+        nextThumbnail?.cancel()
+        nextThumbnail = nil
         thumbnailPrefetch?.cancel()
         thumbnailPrefetch = nil
     }
 
+    private func thumbnailURL(for item: ClipboardItem) -> URL? {
+        guard item.type == .image, !item.isSensitive, let url = imageManager.imageFileURL(for: item),
+              ImageCache.shared.cachedPanelThumbnail(for: url.lastPathComponent) == nil else { return nil }
+        return url
+    }
+
+    func prefetchNextThumbnail(for item: ClipboardItem) {
+        guard let url = thumbnailURL(for: item) else { return }
+        nextThumbnail?.cancel()
+        nextThumbnail = Task.detached(priority: .utility) {
+            _ = ImageCache.shared.loadPanelThumbnail(at: url)
+        }
+    }
+
     func prefetchThumbnails(for items: [ClipboardItem], limit: Int = 6) {
         cancelThumbnailPrefetch()
-        let pairs: [(fileName: String, url: URL)] = items.prefix(limit).compactMap { item in
-            guard item.type == .image,
-                  let fileName = item.imageFileName,
-                  let url = imageManager.imageFileURL(for: item) else { return nil }
-            return (fileName, url)
-        }
-        guard !pairs.isEmpty else { return }
+        let urls = items.prefix(limit).compactMap { thumbnailURL(for: $0) }
+        guard !urls.isEmpty else { return }
         thumbnailPrefetch = Task.detached(priority: .utility) {
-            for (fileName, url) in pairs {
+            for url in urls {
                 guard !Task.isCancelled else { return }
-                autoreleasepool {
-                    _ = ImageCache.shared.loadPanelThumbnail(for: fileName) {
-                        try? Data(contentsOf: url, options: [.mappedIfSafe])
-                    }
-                }
+                _ = ImageCache.shared.loadPanelThumbnail(at: url)
             }
         }
     }
-    
+
     private func loadExcludedBundleIDs() {
         if let stored = prefs.loadExcludedBundleIDs() {
             cachedExcludedBundleIDs = stored

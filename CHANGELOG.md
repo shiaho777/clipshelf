@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Changed
+- Prefetch one nearby thumbnail while scrolling, reuse decoded images when mounting history cards, and limit redraws when a thumbnail arrives.
 - Reduce panel opening and keyboard navigation work, limit decoded thumbnails, and detach panel callbacks and image loads on dismissal.
 - Render long clipboard entries from a bounded preview and classify their full text for the code icon in the background. Avoid rebuilding unchanged cards as focus moves.
 - Respond sooner to multi-character searches in smaller histories and keep the longer debounce for broad or slow queries.

@@ -199,7 +199,7 @@ struct ClipboardItemRow: View {
         guard item.type == .image else { return nil }
         let fileName = imageURL?.lastPathComponent ?? item.imageFileName
         guard let fileName else { return nil }
-        return ImageCache.shared.cachedThumbnail(for: fileName, maxPixelSize: ImageCache.panelThumbnailSize)
+        return ImageCache.shared.cachedPanelThumbnail(for: fileName)
     }
 
     private var metaLine: some View {
@@ -261,22 +261,10 @@ struct ClipboardItemRow: View {
                 }
             } else if item.type == .image {
                 HStack(spacing: 14) {
-                    if let nsImage = loadedImage ?? cachedRowThumbnail ?? image {
-                        Image(nsImage: nsImage)
-                            .resizable()
-                            .aspectRatio(contentMode: .fill)
-                            .frame(width: 46, height: 46)
-                            .clipShape(MochiRectangle(radius: 14))
-                    } else {
-                        MochiRectangle(radius: 14)
-                            .fill(Color.primary.opacity(0.05))
-                            .frame(width: 46, height: 46)
-                            .overlay {
-                                Image(systemName: "photo")
-                                    .font(.system(size: 16))
-                                    .foregroundStyle(.tertiary)
-                            }
-                    }
+                    RowThumbnail(
+                        fileName: imageURL?.lastPathComponent ?? item.imageFileName,
+                        imageURL: imageURL, fallback: image, loaded: $loadedImage
+                    )
                     VStack(alignment: .leading, spacing: 3) {
                         HStack(spacing: 5) {
                             if let ocr = OCRTextQuality.usableText(from: item.ocrText) {
@@ -415,12 +403,12 @@ struct ClipboardItemRow: View {
                 .fill(pressed ? theme.primary : active ? theme.container : DesignSystem.card)
         }
         .animation(reduceMotion ? nil : MochiSpring.standard.animation, value: active)
+        .animation(reduceMotion ? nil : MochiSpring.standard.animation, value: actionsVisible)
         .modifier(MochiRowPress(id: item.id, pressed: $pressing))
         .contentShape(Rectangle())
         .onHover { hovering in
-            withAnimation(reduceMotion ? nil : MochiSpring.standard.animation) {
-                isHovered = hovering
-            }
+            guard isHovered != hovering else { return }
+            isHovered = hovering
             if hovering || RowHoverTracker.shared.itemID == item.id {
                 RowHoverTracker.shared.set(hovering ? item.id : nil)
                 onHoverChange?(hovering)
@@ -466,41 +454,16 @@ struct ClipboardItemRow: View {
             drag.handleDrop(providers)
         }
         .onDisappear {
-            pressing = false
-            loadedImage = nil
+            if pressing { pressing = false }
             if RowHoverTracker.shared.itemID == item.id { RowHoverTracker.shared.set(nil) }
         }
         .task(id: item.id) {
-            guard !Task.isCancelled else { return }
-            if item.hasDeferredRichText {
-                if !isFocused {
-                    do { try await Task.sleep(for: .milliseconds(40)) } catch { return }
-                }
-                let task = Task.detached(priority: .utility) { [item] in item.prefetchRichText() }
-                await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
-                return
+            guard item.hasDeferredRichText, !Task.isCancelled else { return }
+            if !isFocused {
+                do { try await Task.sleep(for: .milliseconds(40)) } catch { return }
             }
-            guard item.type == .image, loadedImage == nil, image == nil else { return }
-            if let cachedRowThumbnail {
-                loadedImage = cachedRowThumbnail
-                return
-            }
-            guard let fileName = imageURL?.lastPathComponent ?? item.imageFileName else { return }
-            let task = Task.detached(priority: .utility) { [imageURL] () -> Data? in
-                guard !Task.isCancelled else { return nil }
-                return autoreleasepool {
-                    ImageCache.shared.loadPanelThumbnail(for: fileName) {
-                        guard !Task.isCancelled else { return nil }
-                        let url = imageURL ?? AppStoragePaths.defaultStorageDirectory()
-                            .appendingPathComponent("images", isDirectory: true)
-                            .appendingPathComponent(fileName)
-                        return try? Data(contentsOf: url, options: [.mappedIfSafe])
-                    }
-                }
-            }
-            let thumbnail = await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
-            guard !Task.isCancelled else { return }
-            loadedImage = cachedRowThumbnail ?? thumbnail.flatMap(NSImage.init(data:))
+            let task = Task.detached(priority: .utility) { [item] in item.prefetchRichText() }
+            await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel(locked ? lang.l("item.sensitive.title") : accessibilityDescription(preview: visiblePreview))
@@ -690,6 +653,51 @@ struct ClipboardItemRow: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(ShelfButtonStyle())
+    }
+}
+
+private struct RowThumbnail: View {
+    let fileName: String?
+    let imageURL: URL?
+    let fallback: NSImage?
+    @Binding var loaded: NSImage?
+
+    private var cached: NSImage? {
+        guard let fileName else { return nil }
+        return ImageCache.shared.cachedPanelThumbnail(for: fileName)
+    }
+
+    var body: some View {
+        Group {
+            if let thumbnail = loaded ?? fallback ?? cached {
+                Image(nsImage: thumbnail)
+                    .resizable()
+                    .aspectRatio(contentMode: .fill)
+            } else {
+                Color.primary.opacity(0.05)
+                    .overlay {
+                        Image(systemName: "photo")
+                            .font(.system(size: 16))
+                            .foregroundStyle(.tertiary)
+                    }
+            }
+        }
+        .frame(width: 46, height: 46)
+        .clipShape(MochiRectangle(radius: 14))
+        .task(id: fileName) {
+            guard let fileName, loaded == nil, fallback == nil, !Task.isCancelled else { return }
+            if let cached {
+                loaded = cached
+                return
+            }
+            let url = imageURL ?? AppStoragePaths.defaultStorageDirectory()
+                .appendingPathComponent("images", isDirectory: true)
+                .appendingPathComponent(fileName)
+            let task = Task.detached(priority: .utility) { ImageCache.shared.loadPanelThumbnail(at: url) }
+            let data = await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
+            guard !Task.isCancelled else { return }
+            loaded = cached ?? data.flatMap(NSImage.init(data:))
+        }
     }
 }
 

@@ -26,6 +26,7 @@ struct MenuBarView: View {
     @ObservedObject private var navigation: PanelNavigation
     @State private var searchText = ""
     @State private var focus = PanelRowFocus()
+    @State private var thumbnailWindow = ThumbnailWindow()
     @State private var filterType: FilterType = .all
     @State private var previewItem: ClipboardItem?
     @State private var showClearConfirm = false
@@ -253,8 +254,10 @@ struct MenuBarView: View {
             }
         } : nil
 
+        let thumbnail = imageURL.flatMap { ImageCache.shared.cachedPanelThumbnail(for: $0.lastPathComponent) }
         ClipboardItemRow(
             item: item,
+            image: thumbnail,
             imageURL: imageURL,
             isFocused: highlight != .none,
             keyboardFocus: highlight == .keyboard,
@@ -307,7 +310,14 @@ struct MenuBarView: View {
                     multiple: isMultiSelectMode, selected: selectedItemIDs.contains(item.id),
                     unlocked: unlockedItemIDs.contains(item.id), reduced: reduceMotion
                 )
-                HistoryRowSlot(state: state, focus: focus) { highlight in
+                HistoryRowSlot(state: state, focus: focus, onVisible: {
+                    guard state.revision == search.page.revision else { return }
+                    let items = search.page.items
+                    if let next = thumbnailWindow.next(after: index, count: items.count, revision: state.revision),
+                       items[next].type == .image {
+                        clipboardManager.prefetchNextThumbnail(for: items[next])
+                    }
+                }) { highlight in
                     historyRow(item, state: state, highlight: highlight)
                 }
                 .equatable()
@@ -734,6 +744,20 @@ struct MenuBarView: View {
     }
 }
 
+final class ThumbnailWindow {
+    private var last: (index: Int, revision: UUID)?
+
+    func next(after index: Int, count: Int, revision: UUID) -> Int? {
+        guard (0..<count).contains(index) else { return nil }
+        defer { last = (index, revision) }
+        guard let last, last.revision == revision else { return nil }
+        let stride = index - last.index
+        guard abs(stride) == 1 else { return nil }
+        let next = index + stride
+        return (0..<count).contains(next) ? next : nil
+    }
+}
+
 final class PanelRowFocus {
     enum Highlight: Equatable {
         case none, search, keyboard
@@ -765,6 +789,7 @@ struct HistoryRowState: Equatable {
 private struct HistoryRowSlot<Content: View>: View, Equatable {
     let state: HistoryRowState
     let focus: PanelRowFocus
+    let onVisible: () -> Void
     @State private var highlight = PanelRowFocus.Highlight.none
 
     private func syncHighlight() {
@@ -795,7 +820,15 @@ private struct HistoryRowSlot<Content: View>: View, Equatable {
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { measurement.height = $0 }
             }
         }
-        .onAppear { syncHighlight(); offscreen = false }
-        .onDisappear { offscreen = true }
+        .onAppear {
+            onVisible()
+            syncHighlight()
+            if offscreen { offscreen = false }
+        }
+        .onDisappear {
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) { offscreen = true }
+        }
     }
 }
