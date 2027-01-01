@@ -267,7 +267,11 @@ struct MochiRowPress: ViewModifier {
             .animation(reduced ? nil : MochiSpring.press.animation, value: transform.scale)
             .offset(transform.offset)
             .animation(reduced ? nil : MochiSpring.follow.animation, value: transform.offset)
-            .onDisappear { transform = MochiPress(at: nil, size: .zero) }
+            .onDisappear {
+                if transform.scale != CGSize(width: 1, height: 1) || transform.offset != .zero {
+                    transform = MochiPress(at: nil, size: .zero)
+                }
+            }
             .background(MochiPressObserver(id: id) { point, size in
                 pressed = point != nil
                 transform = MochiPress(at: reduced ? nil : point, size: size)

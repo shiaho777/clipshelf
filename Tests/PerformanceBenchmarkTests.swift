@@ -369,6 +369,78 @@ final class PerformanceBenchmarkTests: XCTestCase {
         XCTAssertNotNil(cache.cachedThumbnail(for: "other", maxPixelSize: 80))
     }
 
+    func testThumbnailLookaheadFollowsDirectionAndResetsOnPageChange() {
+        let window = ThumbnailWindow()
+        let first = UUID()
+        let second = UUID()
+        XCTAssertNil(window.next(after: 0, count: 10, revision: first))
+        XCTAssertEqual(window.next(after: 1, count: 10, revision: first), 2)
+        XCTAssertNil(window.next(after: 8, count: 10, revision: first))
+        XCTAssertNil(window.next(after: 9, count: 10, revision: first))
+        XCTAssertEqual(window.next(after: 8, count: 10, revision: first), 7)
+        XCTAssertNil(window.next(after: 7, count: 10, revision: second))
+        XCTAssertNil(window.next(after: 7, count: 10, revision: second))
+        XCTAssertEqual(window.next(after: 6, count: 10, revision: second), 5)
+        XCTAssertNil(window.next(after: 1, count: 10, revision: second))
+        XCTAssertNil(window.next(after: 0, count: 10, revision: second))
+        XCTAssertNil(window.next(after: 1, count: 0, revision: second))
+    }
+
+    func testPanelThumbnailReusesDiskEntryWithoutRetainingFullImage() throws {
+        let cache = ImageCache()
+        let source = tempDir.appendingPathComponent("海边.png")
+        let directory = tempDir.appendingPathComponent("thumbnails")
+        cache.configureThumbnailDiskCache(directory: directory)
+        try makePNGData(width: 640, height: 320).write(to: source)
+        XCTAssertNotNil(cache.loadPanelThumbnail(at: source))
+        let image = try XCTUnwrap(cache.cachedPanelThumbnail(for: source.lastPathComponent))
+        XCTAssertEqual(image.size, NSSize(width: 160, height: 80))
+        XCTAssertNil(cache.cachedSharedImage(for: source.lastPathComponent))
+        cache.clearAll()
+        try FileManager.default.removeItem(at: source)
+        XCTAssertNotNil(cache.loadPanelThumbnail(at: source))
+        XCTAssertEqual(cache.cachedPanelThumbnail(for: source.lastPathComponent)?.size, image.size)
+        cache.removeShared(fileName: source.lastPathComponent)
+        XCTAssertNil(cache.loadPanelThumbnail(at: source))
+        XCTAssertNil(cache.cachedPanelThumbnail(for: source.lastPathComponent))
+    }
+
+    @MainActor
+    func testPanelPrefetchSkipsSensitiveImagesAndStopsOnDismissal() async throws {
+        let board = NSPasteboard(name: NSPasteboard.Name(UUID().uuidString))
+        let store = FileClipboardImageStore(storageDirectory: tempDir)
+        let manager = ClipboardManager(
+            storageDirectory: tempDir, startRuntimeServices: false,
+            historyStore: InMemoryClipboardHistoryStore(), imageStore: store,
+            preferencesStore: InMemoryAppPreferencesStore(), ocrService: InMemoryOCRService(), pasteboard: board
+        )
+        defer {
+            manager.cancelThumbnailPrefetch()
+            ImageCache.shared.clearAll()
+            board.releaseGlobally()
+        }
+        let png = makePNGData(width: 320, height: 320)
+        let hidden = UUID().uuidString + ".png"
+        let visible = UUID().uuidString + ".png"
+        try store.saveImageData(png, fileName: hidden)
+        try store.saveImageData(png, fileName: visible)
+        let locked = ClipboardItem(type: .image, imageFileName: hidden, isSensitive: true)
+        manager.prefetchThumbnails(for: [locked, ClipboardItem(type: .image, imageFileName: visible)])
+        manager.prefetchNextThumbnail(for: locked)
+        for _ in 0..<100 where ImageCache.shared.cachedPanelThumbnail(for: visible) == nil {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertNotNil(ImageCache.shared.cachedPanelThumbnail(for: visible))
+        XCTAssertNil(ImageCache.shared.cachedPanelThumbnail(for: hidden))
+        let next = UUID().uuidString + ".png"
+        try store.saveImageData(png, fileName: next)
+        manager.prefetchNextThumbnail(for: ClipboardItem(type: .image, imageFileName: next))
+        manager.cancelThumbnailPrefetch()
+        ImageCache.shared.clearAll()
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertNil(ImageCache.shared.cachedPanelThumbnail(for: next))
+    }
+
     func testPanelThumbnailsReuseDecodedImageAndReleaseItOnDismissal() {
         let cache = ImageCache()
         let png = makePNGData(width: 512, height: 512)

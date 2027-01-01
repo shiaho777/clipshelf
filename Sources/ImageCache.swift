@@ -127,6 +127,20 @@ class ImageCache {
 
     static let panelThumbnailSize = 160
 
+    func cachedPanelThumbnail(for fileName: String) -> NSImage? {
+        thumbnailCache.object(forKey: "\(fileName)#thumb#\(Self.panelThumbnailSize)" as NSString)
+    }
+
+    func loadPanelThumbnail(at url: URL) -> Data? {
+        guard !Task.isCancelled else { return nil }
+        return autoreleasepool {
+            loadPanelThumbnail(for: url.lastPathComponent) {
+                guard !Task.isCancelled else { return nil }
+                return try? Data(contentsOf: url, options: [.mappedIfSafe])
+            }
+        }
+    }
+
     func loadPanelThumbnail(for fileName: String, dataLoader: () -> Data?) -> Data? {
         thumbnailData(for: fileName, maxPixelSize: Self.panelThumbnailSize, retainData: false, dataLoader: dataLoader)
     }
@@ -242,7 +256,14 @@ class ImageCache {
     }
 
     private static func diskKey(for value: String) -> String {
-        SHA256.hash(data: Data(value.utf8)).map { String(format: "%02x", $0) }.joined()
+        let hex = Array("0123456789abcdef".utf8)
+        var bytes: [UInt8] = []
+        bytes.reserveCapacity(SHA256.Digest.byteCount * 2)
+        for byte in SHA256.hash(data: Data(value.utf8)) {
+            bytes.append(hex[Int(byte >> 4)])
+            bytes.append(hex[Int(byte & 15)])
+        }
+        return String(decoding: bytes, as: UTF8.self)
     }
 
     func data(for fileName: String, loader: () -> Data?) -> Data? {
