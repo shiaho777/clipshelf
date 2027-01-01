@@ -16,11 +16,11 @@
   <p><a href="#安装与使用">快速上手</a> &nbsp;·&nbsp; <a href="#新增与整理">新增</a> &nbsp;·&nbsp; <a href="#复制格式与规则">格式与规则</a> &nbsp;·&nbsp; <a href="#隐私与备份">备份</a></p>
 </div>
 
-ClipShelf 2.0 新增悬浮工具栏，可在 **设置 → 通用** 中选择五种主题。下方截图展示的是旧版布局。
+在底部悬浮工具栏，可以多选记录、切换语言或打开设置。**设置 → 通用** 提供五种主题，下图展示了「海蓝」和「鸢尾」。
 
 <p align="center">
-  <img src="assets/readme/zh-history.png" width="384" alt="浅色主面板，显示置顶的评审时间、消息、应用图标、色值和网址">
-  <img src="assets/readme/zh-search.png" width="384" alt="深色主面板，搜索“设计”后高亮显示来自备忘录、信息和邮件的四条结果">
+  <img src="assets/readme/zh-history.png" width="384" alt="浅色历史面板，显示置顶的评审时间、灯塔图片、消息、色值、网址和底部悬浮工具栏">
+  <img src="assets/readme/zh-search.png" width="384" alt="深色面板中搜索“设计”，五条结果高亮显示匹配文字，首条已选中">
 </p>
 
 ## 安装与使用
@@ -78,8 +78,8 @@ ClipShelf 2.0 新增悬浮工具栏，可在 **设置 → 通用** 中选择五�
 规则会在内容存入历史记录前生效。打开 **设置 → 规则**，在 **测试规则** 中输入 `https://example.com/?utm_source=mail`，点击 **运行测试**。启用 **清除 URL 追踪参数** 后，结果会变成 `https://example.com/`。
 
 <p align="center">
-  <img src="assets/readme/zh-general.png" width="384" alt="通用设置中的主面板快捷键、自动粘贴、历史记录上限和按应用调整复制格式">
-  <img src="assets/readme/zh-rules.png" width="384" alt="规则设置中的内置规则、添加规则和测试规则入口">
+  <img src="assets/readme/zh-general.png" width="384" alt="通用设置中的自动粘贴、五种主题、历史记录上限、内存热窗口和按应用调整复制格式">
+  <img src="assets/readme/zh-rules.png" width="384" alt="规则设置和测试结果，示例网址中的 utm_source 参数已被移除">
 </p>
 
 点 **添加规则**，可以按来源应用、内容类型或正则表达式匹配记录，再自动置顶、替换文字或丢弃。更复杂的处理可用[沙箱 JavaScript 脚本](docs/SCRIPTING.md)。

@@ -16,11 +16,11 @@
   <p><a href="#quick-start">Start</a> &nbsp;·&nbsp; <a href="#add-and-organize">Add</a> &nbsp;·&nbsp; <a href="#formatting-and-rules">Rules</a> &nbsp;·&nbsp; <a href="#privacy-and-backups">Backups</a></p>
 </div>
 
-ClipShelf 2.0 adds a floating toolbar and five theme options in **Settings → General**. The screenshots below show the previous layout.
+Use the floating toolbar to select multiple items, switch languages, or open settings. Choose from five themes in **Settings → General**. The panels below show Ocean and Iris.
 
 <p align="center">
-  <img src="assets/readme/en-history.png" width="384" alt="Light panel showing a pinned meeting time, a message, an app icon, a color and a URL">
-  <img src="assets/readme/en-search.png" width="384" alt="Dark panel with six matches for design highlighted across Notes, Mail, Safari and Messages">
+  <img src="assets/readme/en-history.png" width="384" alt="Light history panel with a pinned meeting time, a lighthouse image, a message, a color, a URL and the floating toolbar">
+  <img src="assets/readme/en-search.png" width="384" alt="Dark panel with five results for “design” highlighted and the first result selected">
 </p>
 
 ## Quick start
@@ -78,8 +78,8 @@ Turn on **App-aware Copy** in **Settings → General**. When you copy an item fr
 Rules run before ClipShelf saves an item to history. In **Settings → Rules**, enter `https://example.com/?utm_source=mail` under **Test Rules** and click **Run Test**. With **Strip URL Tracking** enabled, the result is `https://example.com/`.
 
 <p align="center">
-  <img src="assets/readme/en-general.png" width="384" alt="General settings with the panel shortcut, Auto-Paste, history limit and App-aware Copy">
-  <img src="assets/readme/en-rules.png" width="384" alt="Rules settings with built-in rules, Add Rule and Test Rules">
+  <img src="assets/readme/en-general.png" width="384" alt="General settings with Auto-Paste, five themes, History Limit, Memory Hot Window and App-aware Copy">
+  <img src="assets/readme/en-rules.png" width="384" alt="Rules settings and a test result showing the example URL with the utm_source parameter removed">
 </p>
 
 Choose **Add Rule** to match a source app, content type or regular expression. You can pin a match, replace text or discard the item. For custom processing, see the [sandboxed JavaScript guide](docs/SCRIPTING.md).
