@@ -106,67 +106,73 @@ struct PreviewSheet: View {
                 }
             }
 
-            if item.type == .image {
-                if let img = image {
-                    ScrollView {
-                        Image(nsImage: img)
-                            .resizable()
-                            .aspectRatio(contentMode: .fit)
-                            .frame(maxWidth: 400, maxHeight: 240)
-                            .clipShape(RoundedRectangle(cornerRadius: 10))
-                            .shadow(color: .black.opacity(0.08), radius: 8, y: 3)
-                            .padding(20)
-                    }
-                } else {
-                    VStack(spacing: 10) {
-                        Image(systemName: "photo.badge.exclamationmark")
-                            .font(.system(size: 32))
-                            .foregroundStyle(.tertiary)
-                        Text(lang.l("preview.imageFailed"))
-                            .font(.system(size: 12))
-                            .foregroundStyle(.tertiary)
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
-            } else if item.type == .fileURL {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 8) {
-                        let paths = item.filePaths
-                        ForEach(paths.prefix(20), id: \.self) { path in
-                            HStack(spacing: 8) {
-                                Image(systemName: "doc.fill")
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(.secondary)
-                                Text(URL(fileURLWithPath: path).lastPathComponent)
-                                    .font(.system(size: 12))
-                                    .lineLimit(1)
-                                Spacer()
-                            }
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 4)
+            Group {
+                if item.type == .image {
+                    if let img = image {
+                        ScrollView {
+                            Image(nsImage: img)
+                                .resizable()
+                                .aspectRatio(contentMode: .fit)
+                                .frame(maxWidth: 400, maxHeight: 240)
+                                .clipShape(RoundedRectangle(cornerRadius: 10))
+                                .shadow(color: .black.opacity(0.08), radius: 8, y: 3)
+                                .padding(20)
                         }
-                        if paths.count > 20 {
-                            Text(lang.l("list.loadMore", paths.count - 20))
-                                .font(.system(size: DesignSystem.FontSize.caption))
+                    } else {
+                        VStack(spacing: 10) {
+                            Image(systemName: "photo.badge.exclamationmark")
+                                .font(.system(size: 32))
                                 .foregroundStyle(.tertiary)
-                                .padding(.horizontal, DesignSystem.Spacing.xl)
+                            Text(lang.l("preview.imageFailed"))
+                                .font(.system(size: 12))
+                                .foregroundStyle(.tertiary)
                         }
-                        Spacer()
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
-                    .padding(.vertical, 12)
-                }
-            } else if item.type == .richText, let rtfData = item.rtfData {
-                RTFTextView(rtfData: rtfData)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .padding(4)
-            } else {
-                if CodeHighlighter.detectLanguage(item.content) != nil,
-                   ContentDetector.looksLikeCode(item.content) {
-                    CodePreviewView(text: item.content)
+                } else if item.type == .fileURL {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 8) {
+                            let paths = item.filePaths
+                            ForEach(paths.prefix(20), id: \.self) { path in
+                                HStack(spacing: 8) {
+                                    Image(systemName: "doc.fill")
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(.secondary)
+                                    Text(URL(fileURLWithPath: path).lastPathComponent)
+                                        .font(.system(size: 12))
+                                        .lineLimit(1)
+                                    Spacer()
+                                }
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 4)
+                            }
+                            if paths.count > 20 {
+                                Text(lang.l("list.loadMore", paths.count - 20))
+                                    .font(.system(size: DesignSystem.FontSize.caption))
+                                    .foregroundStyle(.tertiary)
+                                    .padding(.horizontal, DesignSystem.Spacing.xl)
+                            }
+                            Spacer()
+                        }
+                        .padding(.vertical, 12)
+                    }
+                } else if item.type == .richText, let rtfData = item.rtfData {
+                    RTFTextView(rtfData: rtfData)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .padding(4)
                 } else {
-                    PlainTextPreview(text: item.content)
+                    if CodeHighlighter.detectLanguage(item.content) != nil,
+                       ContentDetector.looksLikeCode(item.content) {
+                        CodePreviewView(text: item.content)
+                    } else {
+                        PlainTextPreview(text: item.content)
+                    }
                 }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .shelfSurface(radius: 21)
+            .clipShape(MochiRectangle(radius: 21))
+            .padding(.horizontal, 16)
 
             SheetFooter {
                 SourceAppIcon(bundleID: item.sourceBundleID, size: 16)
@@ -183,7 +189,7 @@ struct PreviewSheet: View {
                     Label(lang.l("action.copy"), systemImage: "doc.on.doc")
                         .font(.system(size: DesignSystem.FontSize.secondary, weight: .medium))
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(MochiFilledButton())
                 .fixedSize()
             }
         }
@@ -360,7 +366,7 @@ struct EditSheet: View {
                     guard let edited = clipboardManager.updateItemContent(item, newContent: editedContent) else { return }
                     if onSaveAndCopy(edited) { dismissPopup() }
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(MochiFilledButton())
                 .keyboardShortcut(.defaultAction)
                 .disabled(editedContent.isEmpty)
             }
@@ -372,24 +378,28 @@ struct EditSheet: View {
 
 struct BottomBarButton: View {
     let icon: String
-    var tint: Color = .secondary
+    var tint: Color = DesignSystem.secondary
     let label: String
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             ViewThatFits(in: .horizontal) {
-                Label(label, systemImage: icon)
-                    .labelStyle(.titleAndIcon)
+                HStack(spacing: 5) {
+                    Image(systemName: icon).symbolRenderingMode(.palette).foregroundStyle(tint, tint)
+                    Text(label)
+                }
                     .font(.system(size: 12, weight: .medium))
                     .fixedSize()
                     .padding(.horizontal, 8)
                 Image(systemName: icon)
+                    .symbolRenderingMode(.palette)
+                    .foregroundStyle(tint, tint)
                     .font(.system(size: 14, weight: .medium))
                     .frame(width: 30)
             }
             .frame(height: 30)
-            .foregroundStyle(tint)
+            .foregroundColor(tint)
         }
         .buttonStyle(ShelfButtonStyle())
         .accessibilityLabel(label)

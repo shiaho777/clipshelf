@@ -1,0 +1,96 @@
+import XCTest
+import SwiftUI
+@testable import ClipShelf
+
+final class MochiDesignTests: XCTestCase {
+    func testMotionUsesExpressiveSprings() {
+        XCTAssertEqual(MochiSpring.standard.progress(at: 0), 0)
+        XCTAssertGreaterThan(MochiSpring.fast.progress(at: 0.14), 1)
+        XCTAssertEqual(MochiSpring.standard.progress(at: 0.46), 1, accuracy: 0.002)
+        XCTAssertLessThan(MochiSpring.close.progress(at: 0.14), 1)
+        XCTAssertEqual(MochiSpring.press.stiffness, pow(2 * .pi / 0.24, 2), accuracy: 0.001)
+    }
+
+    func testPressFollowsPointerAndReleases() {
+        let size = CGSize(width: 428, height: 76)
+        let centered = MochiPress(at: CGPoint(x: 214, y: 38), size: size)
+        XCTAssertEqual(centered.scale.width, 0.94, accuracy: 0.001)
+        XCTAssertEqual(centered.offset, .zero)
+        let edge = MochiPress(at: CGPoint(x: 428, y: 0), size: size)
+        XCTAssertEqual(edge.offset.width, 2 * tanh(1.0), accuracy: 0.001)
+        XCTAssertLessThan(edge.offset.height, 0)
+        XCTAssertGreaterThan(edge.scale.width, centered.scale.width)
+        XCTAssertEqual(MochiPress(at: nil, size: size).scale, CGSize(width: 1, height: 1))
+    }
+
+    func testCornersStayWithinBounds() {
+        for size in [CGSize(width: 466, height: 478), CGSize(width: 428, height: 76), CGSize(width: 68, height: 34), CGSize(width: 32, height: 32)] {
+            for radius: CGFloat in [0, 14, 17, 27, 34, 500] {
+                let rect = CGRect(origin: CGPoint(x: 7, y: 9), size: size)
+                let path = MochiRectangle(radius: radius).path(in: rect)
+                XCTAssertTrue(path.contains(CGPoint(x: rect.midX, y: rect.midY)))
+                XCTAssertTrue(rect.insetBy(dx: -0.01, dy: -0.01).contains(path.boundingRect))
+                let inset: CGFloat = 0.25
+                for x in [rect.minX + inset, rect.maxX - inset] {
+                    for y in [rect.minY + inset, rect.maxY - inset] {
+                        XCTAssertEqual(path.contains(CGPoint(x: x, y: y)), radius == 0)
+                    }
+                }
+            }
+        }
+    }
+
+    @MainActor
+    func testPressTargetsOnlyTheCardUnderThePointer() {
+        let panel = FloatingPanel(contentRect: NSRect(x: 0, y: 0, width: 466, height: 478), styleMask: [.borderless], backing: .buffered, defer: false)
+        panel.isReleasedWhenClosed = false
+        defer { panel.disposeClipboardPanel() }
+        let first = MochiPressView(frame: NSRect(x: 19, y: 176, width: 428, height: 76))
+        let second = MochiPressView(frame: NSRect(x: 19, y: 92, width: 428, height: 76))
+        panel.contentView?.addSubview(first)
+        panel.contentView?.addSubview(second)
+        var pressed = false
+        second.update = { point, _ in pressed = point != nil }
+        let point = CGPoint(x: 238, y: 120)
+        XCTAssertNil(second.hitTest(point))
+        XCTAssertFalse(first.press(point))
+        XCTAssertTrue(second.press(point))
+        XCTAssertTrue(pressed)
+        second.releasePress()
+        XCTAssertFalse(pressed)
+        XCTAssertEqual(panel.pressTargets.count, 2)
+        first.removeFromSuperview()
+        XCTAssertEqual(panel.pressTargets.count, 1)
+    }
+
+    func testShortSearchRespectsManualHeight() {
+        for count in [nil, 0, 1, 2, 3, 525] {
+            let value = ShelfMotion.resultHeight(count, preferred: 620, minimum: 400, compact: false)
+            XCTAssertEqual(value, count == 1 ? 400 : count == 2 ? 431 : 620)
+            XCTAssertEqual(ShelfMotion.resultHeight(count, preferred: 400, minimum: 400, compact: true), 400)
+        }
+    }
+
+    @MainActor
+    func testReplacementSuspendsOldPageUntilCurrentResultsArrive() async {
+        let items = [ClipboardItem(content: "shore"), ClipboardItem(content: "forest")]
+        let store = InMemoryClipboardHistoryStore()
+        store.seed(items)
+        let model = ClipboardPanelSearch(initialItems: items)
+        let snapshot = ClipboardSearchService.Snapshot(itemByID: ClipboardItemLookup(items: items, offsets: [items[0].id: 0, items[1].id: 1], headShift: 0, additional: [:]), embeddingCache: [:], deletedIDs: [], store: store)
+        model.update(snapshot: snapshot, text: "shore", filter: .all, reset: true, debounce: true) { _ in
+            XCTFail("Superseded query completed")
+        }
+        XCTAssertTrue(model.isReplacing)
+        XCTAssertEqual(model.page.items, items)
+        let result = expectation(description: "Latest page")
+        model.update(snapshot: snapshot, text: "forest", filter: .all, reset: true) { page in
+            XCTAssertEqual(page.items.map(\.id), [items[1].id])
+            result.fulfill()
+        }
+        await fulfillment(of: [result], timeout: 2)
+        XCTAssertFalse(model.isReplacing)
+        model.dismiss()
+        XCTAssertTrue(model.page.items.isEmpty)
+    }
+}

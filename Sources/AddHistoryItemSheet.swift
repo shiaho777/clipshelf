@@ -58,7 +58,7 @@ struct AddHistoryItemSheet: View {
                 Spacer()
                 if saving != nil { ProgressView().controlSize(.small) }
                 Button(lang.l("history.add.save"), action: save)
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(MochiFilledButton())
                     .keyboardShortcut(.return, modifiers: .command)
                     .disabled(!canAdd)
             }

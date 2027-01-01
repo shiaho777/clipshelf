@@ -145,6 +145,9 @@ struct ClipboardItemRow: View {
     var image: NSImage? = nil
     var imageURL: URL? = nil
     var isFocused: Bool = false
+    var keyboardFocus: Bool = false
+    var compact: Bool = false
+    var committed: Bool = false
     let onAction: (PanelAction) -> Void
     let onPin: () -> Void
     let onDelete: () -> Void
@@ -161,7 +164,13 @@ struct ClipboardItemRow: View {
     var onReorder: ((UUID, Bool) -> Void)? = nil
     var filePaths: [String] = []
     @State private var loadedImage: NSImage?
+    @Environment(\.shelfTheme) private var theme
     @State private var isHovered: Bool = false
+    @State private var pressing = false
+    private var pressed: Bool { pressing || committed }
+    private var active: Bool { isFocused || isHovered || isSelected || pressed }
+    private var rowInk: Color { pressed ? theme.onPrimary : DesignSystem.ink }
+    private var rowFont: Font { .system(size: compact ? 16 : 21, weight: .semibold) }
     @State private var isDropTargeted: Bool = false
     @State private var isSecretRevealed: Bool = false
 
@@ -193,42 +202,31 @@ struct ClipboardItemRow: View {
         return ImageCache.shared.cachedThumbnail(for: fileName, maxPixelSize: 160)
     }
 
-    @ViewBuilder
     private var metaLine: some View {
         HStack(spacing: 5) {
             if item.isPinned {
-                Image(systemName: "pin.fill")
-                    .font(.system(size: 10))
-                    .foregroundStyle(.orange)
+                Image(systemName: "pin.fill").font(.system(size: 11)).foregroundStyle(.orange)
             }
             SourceAppIcon(bundleID: item.sourceBundleID, size: 14)
-            if let appName = item.sourceAppName, !appName.isEmpty {
-                Text(appName)
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+            if let name = item.sourceAppName, !name.isEmpty {
+                Text(name).truncationMode(.tail)
+                Text("·")
             }
-            if actionsVisible {
-                Spacer(minLength: 0)
-                Color.clear.frame(width: item.type == .image ? 80 : 155, height: 1)
-            } else {
-                Spacer(minLength: 0)
-                TimeAgoText(date: item.timestamp, language: lang.language)
-                if item.useCount > 1 {
-                    Text("· \(item.useCount)×")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
-                }
+            TimeAgoText(date: item.timestamp, language: lang.language)
+            if item.useCount > 1 {
+                Text("· \(item.useCount)×").monospacedDigit()
             }
+            Spacer(minLength: 0)
         }
-        .frame(height: 16)
+        .foregroundStyle(pressed ? theme.onPrimary : DesignSystem.secondary)
+        .font(.system(size: 13, weight: .medium))
+        .frame(height: 17)
         .lineLimit(1)
+        .opacity(actionsVisible && compact ? 0 : pressed ? 0.85 : 1)
     }
 
     private var actionsVisible: Bool {
-        (isHovered || isFocused) && onSelect == nil && (!item.isSensitive || isUnlocked)
+        (isHovered || isFocused && keyboardFocus) && onSelect == nil && (!item.isSensitive || isUnlocked)
     }
 
     private var rowText: String {
@@ -243,14 +241,14 @@ struct ClipboardItemRow: View {
         let rawPreview = ClipboardItem.preview(of: content)
         let autoMasked = isText ? SecretMasker.masked(rawPreview) : nil
         let visiblePreview = isSecretRevealed ? rawPreview : (autoMasked ?? rawPreview)
-        HStack(spacing: 10) {
+        HStack(spacing: 14) {
             if onSelect != nil {
                 Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
                     .font(.system(size: 16))
                     .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
             }
             if locked {
-                HStack(spacing: 10) {
+                HStack(spacing: 14) {
                     HistoryGlyph(symbol: "lock.fill", tint: .orange)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(lang.l("item.sensitive.title"))
@@ -262,18 +260,17 @@ struct ClipboardItemRow: View {
                     }
                 }
             } else if item.type == .image {
-                HStack(spacing: 10) {
+                HStack(spacing: 14) {
                     if let nsImage = cachedRowThumbnail ?? loadedImage ?? image {
                         Image(nsImage: nsImage)
                             .resizable()
                             .aspectRatio(contentMode: .fill)
-                            .frame(width: 76, height: 52)
-                            .clipShape(RoundedRectangle(cornerRadius: 7))
-                            .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
+                            .frame(width: 46, height: 46)
+                            .clipShape(MochiRectangle(radius: 14))
                     } else {
-                        RoundedRectangle(cornerRadius: 7)
+                        MochiRectangle(radius: 14)
                             .fill(Color.primary.opacity(0.05))
-                            .frame(width: 76, height: 52)
+                            .frame(width: 46, height: 46)
                             .overlay {
                                 Image(systemName: "photo")
                                     .font(.system(size: 16))
@@ -283,14 +280,15 @@ struct ClipboardItemRow: View {
                     VStack(alignment: .leading, spacing: 3) {
                         HStack(spacing: 5) {
                             if let ocr = OCRTextQuality.usableText(from: item.ocrText) {
-                                Text(String(ocr.prefix(60)))
-                                    .font(.system(size: 12))
-                                    .foregroundStyle(.primary.opacity(0.95))
+                                let title = String(ocr.prefix(60).prefix(while: { !$0.isNewline }))
+                                highlightedDisplayText(title, original: title)
+                                    .font(rowFont)
+                                    .foregroundStyle(rowInk)
                                     .lineLimit(1)
                             } else {
                                 Text(lang.l("item.image"))
-                                    .font(.system(size: 12, weight: .medium))
-                                    .foregroundStyle(.secondary)
+                                    .font(rowFont)
+                                    .foregroundStyle(rowInk)
                             }
                             if item.isScreenshot {
                                 TagBadge(
@@ -310,8 +308,8 @@ struct ClipboardItemRow: View {
                     HStack(spacing: 5) {
                         Text(paths.first.map { URL(fileURLWithPath: $0).lastPathComponent } ?? item.content)
                             .lineLimit(1)
-                            .font(.system(size: 13))
-                            .foregroundStyle(.primary)
+                            .font(rowFont)
+                            .foregroundStyle(rowInk)
                         if paths.count > 1 {
                             TagBadge("+\(paths.count - 1)", color: .orange, fontSize: 9)
                         }
@@ -324,7 +322,7 @@ struct ClipboardItemRow: View {
             } else {
                 if detection.color != nil {
                     ColorSwatchView(detection: detection, currentFormat: $colorFormat)
-                        .frame(width: 34)
+                        .frame(width: 46)
                 } else {
                     textGlyph(detection: detection, content: content)
                 }
@@ -340,7 +338,7 @@ struct ClipboardItemRow: View {
                         }
                         highlightedDisplayText(shownPreview, original: rawPreview)
                             .lineLimit(2)
-                            .font(.system(size: 13))
+                            .font(rowFont)
                         if isAutoMaskedRow {
                             TagBadge(lang.l("item.secret.masked"), color: .orange)
                         }
@@ -349,7 +347,18 @@ struct ClipboardItemRow: View {
                 }
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.trailing, onSelect == nil && !locked ? 28 : 0)
+        .overlay(alignment: .trailing) {
+            if active && !locked && onSelect == nil {
+                Image(systemName: "return")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(pressed ? theme.onPrimary : theme.primary)
+                    .offset(y: actionsVisible ? -11 : 0)
+                    .transition(.opacity.combined(with: .scale))
+                    .accessibilityHidden(true)
+            }
+        }
+        .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
         .overlay(alignment: .bottomTrailing) {
             if actionsVisible {
                 HStack(spacing: 1) {
@@ -394,32 +403,22 @@ struct ClipboardItemRow: View {
                         .help(lang.l("action.delete"))
                 }
                 .padding(.horizontal, 3)
-                .background(Color(NSColor.controlBackgroundColor), in: RoundedRectangle(cornerRadius: 7))
+                .background(DesignSystem.card, in: MochiRectangle(radius: 13))
                 .offset(y: 4)
                 .transition(.opacity)
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 9)
-        .overlay(alignment: .leading) {
-            if isFocused {
-                RoundedRectangle(cornerRadius: 1.5, style: .continuous)
-                    .fill(Color.accentColor.opacity(0.9))
-                    .frame(width: 3)
-                    .padding(.vertical, 6)
-            }
+        .padding(.horizontal, compact ? 12 : 16)
+        .padding(.vertical, 12)
+        .background {
+            MochiRectangle(radius: active ? 27 : 17)
+                .fill(pressed ? theme.primary : active ? theme.container : DesignSystem.card)
         }
-        .background(
-            RoundedRectangle(cornerRadius: DesignSystem.Radius.card, style: .continuous)
-                .fill(
-                    isFocused || isSelected
-                        ? Color.accentColor.opacity(0.14)
-                        : (isHovered ? Color.primary.opacity(0.06) : Color.clear)
-                )
-        )
+        .animation(reduceMotion ? nil : MochiSpring.standard.animation, value: active)
+        .modifier(MochiRowPress(id: item.id, pressed: $pressing))
         .contentShape(Rectangle())
         .onHover { hovering in
-            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.12)) {
+            withAnimation(reduceMotion ? nil : MochiSpring.standard.animation) {
                 isHovered = hovering
             }
             if hovering || RowHoverTracker.shared.itemID == item.id {
@@ -533,6 +532,7 @@ struct ClipboardItemRow: View {
             }
         }
         .onDrag {
+            (NSApp.keyWindow as? FloatingPanel)?.endPress()
             ClipboardDragSession.begin(id: item.id)
             return drag.makeProvider()
         } preview: {
@@ -542,6 +542,7 @@ struct ClipboardItemRow: View {
             drag.handleDrop(providers)
         }
         .onDisappear {
+            pressing = false
             loadedImage = nil
             if RowHoverTracker.shared.itemID == item.id { RowHoverTracker.shared.set(nil) }
         }
@@ -598,7 +599,11 @@ struct ClipboardItemRow: View {
         if Self.isCodeContent(content) {
             return HistoryGlyph(symbol: "chevron.left.forwardslash.chevron.right", tint: .purple)
         }
-        return HistoryGlyph(symbol: "text.alignleft", tint: .indigo)
+        switch item.sourceBundleID {
+        case "com.apple.iCal": return HistoryGlyph(symbol: "calendar", tint: .pink)
+        case "com.apple.Maps": return HistoryGlyph(symbol: "mappin.circle.fill", tint: .teal)
+        default: return HistoryGlyph(symbol: "text.alignleft", tint: .orange)
+        }
     }
 
     private func dragPreview(locked: Bool, preview: String) -> some View {
@@ -643,7 +648,7 @@ struct ClipboardItemRow: View {
     private func highlightedDisplayText(_ text: String, original: String) -> Text {
         guard let indices = highlighter?.matchedIndices(in: original), !indices.isEmpty else {
             return Text(text)
-                .foregroundColor(.primary.opacity(0.95))
+                .foregroundColor(rowInk)
         }
         let chars = Array(text)
         var result: Text?
@@ -654,8 +659,8 @@ struct ClipboardItemRow: View {
             while end + 1 < chars.count && indices.contains(end + 1) == highlighted { end += 1 }
             let piece = Text(String(chars[i...end]))
             let styled = highlighted
-                ? piece.foregroundColor(.accentColor).fontWeight(.semibold)
-                : piece.foregroundColor(.primary.opacity(0.95))
+                ? piece.foregroundColor(pressed ? theme.onPrimary : theme.primary).fontWeight(.semibold)
+                : piece.foregroundColor(rowInk)
             result = result.map { $0 + styled } ?? styled
             i = end + 1
         }
@@ -679,11 +684,16 @@ private struct HistoryGlyph: View {
     let tint: Color
 
     var body: some View {
+        let note = symbol == "text.alignleft"
+        let calendar = symbol == "calendar"
+        let map = symbol == "mappin.circle.fill"
+        let foreground = note ? Color(shelfRGB: 0x885207) : calendar ? Color(shelfRGB: 0xb23751) : map ? Color(shelfRGB: 0x176e79) : tint
+        let background = note ? Color(shelfRGB: 0xffedba) : calendar ? Color(shelfRGB: 0xffd9dc) : map ? Color(shelfRGB: 0xc8efdf) : tint.opacity(0.16)
         Image(systemName: symbol)
-            .font(.system(size: 15, weight: .medium))
-            .foregroundStyle(tint)
-            .frame(width: 34, height: 34)
-            .background(tint.opacity(0.13), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .font(.system(size: 22, weight: .medium))
+            .foregroundStyle(foreground)
+            .frame(width: 46, height: 46)
+            .background(background, in: MochiRectangle(radius: 14))
     }
 }
 
@@ -692,10 +702,10 @@ struct ColorSwatchView: View {
     @Binding var currentFormat: ColorFormat?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var lang = LanguageManager.shared
-    
+
     var body: some View {
         let formatString = detection.colorString(format: currentFormat ?? .hex) ?? ""
-        
+
         Button(action: {
             let all = ColorFormat.allCases
             guard let i = all.firstIndex(of: currentFormat ?? .hex) else { return }
@@ -704,13 +714,13 @@ struct ColorSwatchView: View {
             let pb = NSPasteboard.general
             pb.clearContents()
             pb.setString(nextString, forType: .string)
-            withAnimation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.7)) {
+            withAnimation(reduceMotion ? nil : MochiSpring.fast.animation) {
                 currentFormat = nextFormat
             }
         }) {
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .fill(Color(nsColor: detection.color ?? .clear))
-                .frame(width: 34, height: 34)
+                .frame(width: 46, height: 46)
                 .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.primary.opacity(0.1), lineWidth: 1))
         }
         .buttonStyle(ShelfButtonStyle())
@@ -740,8 +750,7 @@ struct TimeAgoText: View {
             ? LanguageManager.shared.l("time.justNow")
             : Self.formatter(for: language).localizedString(for: date, relativeTo: now)
         Text(label)
-            .font(.system(size: 11))
-            .foregroundStyle(.secondary)
+            .font(.system(size: 13, weight: .medium))
             .onReceive(TimeTickPublisher.shared.publisher) { newNow in
                 now = newNow
             }

@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+- Redesign the macOS panel for ClipShelf 2.0 with Material 3 Expressive cards, search, filters, themed settings, editors and previews. Add is now in the header. Multi-select, language and settings remain available in the footer.
+- Port Mochi Compose spring motion, pointer feedback and continuous corners to SwiftUI and AppKit. Respect Reduce Motion and keep the preferred panel height when a short search temporarily reduces the list.
+- Keep the previous results visible while searching and suspend selection until the updated results arrive.
+
+### Added
+- Choose Ocean, Sunset, Iris, Mint or the macOS accent in General settings. Sunset changes the coastal header when searching.
+
 ## [1.4.7] - 2026-12-31
 
 ### Fixed

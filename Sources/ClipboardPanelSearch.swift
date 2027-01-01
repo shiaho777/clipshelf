@@ -87,6 +87,7 @@ enum ClipboardListPaginator {
 final class ClipboardPanelSearch: ObservableObject {
     @Published private(set) var page: Page
     @Published private(set) var isSearching = false
+    @Published private(set) var isReplacing = false
     private var pending: Task<Void, Never>?
     private var visibleCount = renderPageSize
 
@@ -117,6 +118,7 @@ final class ClipboardPanelSearch: ObservableObject {
         pending?.cancel()
         pending = nil
         isSearching = false
+        isReplacing = false
     }
 
     func update(
@@ -136,7 +138,7 @@ final class ClipboardPanelSearch: ObservableObject {
         }
         let deadline = ContinuousClock.now + .milliseconds(150)
         isSearching = true
-        if reset { page = Page(items: [], hasMore: false, totalCount: 0, highlighter: nil) }
+        isReplacing = reset && !page.items.isEmpty
         pending = Task { [weak self] in
             if debounce { try? await Task.sleep(until: deadline, clock: .continuous) }
             guard !Task.isCancelled else { return }
@@ -146,6 +148,7 @@ final class ClipboardPanelSearch: ObservableObject {
             guard !Task.isCancelled, let self else { return }
             self.page = result
             self.pending = nil
+            self.isReplacing = false
             self.isSearching = false
             onUpdate(result)
         }

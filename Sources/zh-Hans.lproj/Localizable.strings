@@ -247,3 +247,10 @@
 "paste.authorize" = "授权自动粘贴";
 "paste.changed" = "剪贴板内容已更改，已取消自动粘贴。";
 "paste.manual" = "已复制。请确认输入位置后按 ⌘V 粘贴。";
+"theme.title" = "主题";
+"theme.ocean" = "海蓝";
+"theme.coast" = "日落";
+"theme.iris" = "鸢尾";
+"theme.mint" = "薄荷";
+"theme.system" = "系统";
+"panel.close" = "关闭面板";

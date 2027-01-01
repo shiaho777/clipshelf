@@ -67,7 +67,7 @@ struct RulesSettingsView: View {
                             }
                         }
                     ))
-                    .toggleStyle(.switch)
+                    .toggleStyle(MochiSwitch())
                     .controlSize(.small)
                     .accessibilityLabel(rule.isBuiltIn ? lang.l("rule.\(rule.name)") : rule.name)
                     .labelsHidden()
@@ -140,7 +140,7 @@ struct RulesSettingsView: View {
                         testResult = await clipboardManager.ruleEngine.testProcess(text: testInput)
                     }
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(MochiFilledButton())
                 .disabled(testInput.isEmpty)
                 .font(.system(size: 12))
 
@@ -425,7 +425,7 @@ struct AddRuleSheet: View {
                     onSaved?()
                     isPresented = false
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(MochiFilledButton())
                 .keyboardShortcut(.defaultAction)
                 .disabled(name.isEmpty || (selectedActions.isEmpty && !(replaceRegex && !regexPattern.isEmpty) && !(showScriptEditor && !scriptSource.isEmpty)))
             }

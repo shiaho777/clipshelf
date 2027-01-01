@@ -18,7 +18,7 @@ struct OnboardingView: View {
                 let step = steps[currentStep]
 
                 ZStack {
-                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    MochiRectangle(radius: 20)
                         .fill(
                             LinearGradient(
                                 colors: [Color.accentColor.opacity(0.25), Color.accentColor.opacity(0.08)],
@@ -27,7 +27,7 @@ struct OnboardingView: View {
                             )
                         )
                         .frame(width: 60, height: 60)
-                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    MochiRectangle(radius: 20)
                         .stroke(Color.accentColor.opacity(0.3), lineWidth: 1)
                         .frame(width: 60, height: 60)
                     Image(systemName: step.icon)
@@ -71,12 +71,12 @@ struct OnboardingView: View {
                     .help(lang.l(steps[i].titleKey))
                 }
             }
-            .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.8), value: currentStep)
+            .animation(reduceMotion ? nil : MochiSpring.fast.animation, value: currentStep)
             .padding(.bottom, 10)
 
             Button {
                 if currentStep < steps.count - 1 {
-                    withAnimation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.78)) {
+                    withAnimation(reduceMotion ? nil : MochiSpring.standard.animation) {
                         currentStep += 1
                     }
                 } else {
@@ -89,7 +89,7 @@ struct OnboardingView: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 8)
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(MochiFilledButton())
             .controlSize(.large)
             .padding(.horizontal, 40)
 
