@@ -158,7 +158,9 @@ private struct BoolPopupWindowPresenter<PopupContent: View>: NSViewRepresentable
         let content: () -> PopupContent
         weak var anchorView: NSView?
         var window: PopupPanel?
-        var isDismissing = false
+        var motion = MochiDialogMotion()
+        var timer: Timer?
+        var lastFrame = 0.0
 
         init(isPresented: Binding<Bool>, size: CGSize, content: @escaping () -> PopupContent) {
             self.isPresented = isPresented
@@ -175,12 +177,17 @@ private struct BoolPopupWindowPresenter<PopupContent: View>: NSViewRepresentable
             let rootView = AnyView(
                 content()
                     .environment(\.popupWindowDismiss) { [weak self] in
-                        self?.closeWindow()
+                        self?.isPresented.wrappedValue = false
                     }
             )
 
             if let window {
-                guard !isDismissing else { return }
+                if motion.closing {
+                    motion.reverse()
+                    window.ignoresMouseEvents = false
+                    window.makeKeyAndOrderFront(nil)
+                    animate(window)
+                }
                 (window.contentViewController as? NSHostingController<AnyView>)?.rootView = rootView
                 if !window.isVisible {
                     window.makeKeyAndOrderFront(nil)
@@ -225,22 +232,63 @@ private struct BoolPopupWindowPresenter<PopupContent: View>: NSViewRepresentable
                 panel.level = .floating
             }
 
-            if let parent = anchorView?.window as? FloatingPanel {
-                panel.originOnScreen = CGPoint(x: parent.frame.maxX - 40, y: parent.frame.maxY - 32)
-            }
             window = panel
-            PopupPresentation.present(panel)
+            motion = MochiDialogMotion()
+            panel.alphaValue = 0
+            panel.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            panel.contentView?.layoutSubtreeIfNeeded()
+            panel.contentView?.wantsLayer = true
+            animate(panel)
+        }
+
+        func animate(_ panel: PopupPanel) {
+            timer?.invalidate()
+            lastFrame = CACurrentMediaTime()
+            guard !render(panel, delta: 0) else { return }
+            let fps = min(120, max(60, panel.screen?.maximumFramesPerSecond ?? 60))
+            let interval = 1 / Double(fps)
+            let timer = Timer(timeInterval: interval, repeats: true) { [weak self, weak panel] timer in
+                guard let self, let panel, self.window === panel else {
+                    timer.invalidate()
+                    return
+                }
+                let now = CACurrentMediaTime()
+                let delta = min(now - self.lastFrame, interval * 2)
+                self.lastFrame = now
+                if self.render(panel, delta: delta) { timer.invalidate() }
+            }
+            self.timer = timer
+            RunLoop.main.add(timer, forMode: .common)
+        }
+
+        func render(_ panel: PopupPanel, delta: TimeInterval) -> Bool {
+            let done = motion.advance(by: delta, reduced: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+            let scale = done ? 1 : motion.scale
+            if let layer = panel.contentView?.layer {
+                let x = (0.5 - layer.anchorPoint.x) * layer.bounds.width * (1 - scale)
+                let y = (0.5 - layer.anchorPoint.y) * layer.bounds.height * (1 - scale)
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                layer.setAffineTransform(CGAffineTransform(translationX: x, y: y).scaledBy(x: scale, y: scale))
+                CATransaction.commit()
+            }
+            panel.alphaValue = done ? (motion.closing ? 0 : 1) : motion.alpha
+            if done && motion.closing { panel.close() }
+            return done
         }
 
         func closeWindow() {
-            guard let window, !isDismissing else { return }
-            isDismissing = true
-            PopupPresentation.dismiss(window)
+            guard let window, !motion.closing else { return }
+            motion.reverse()
+            window.ignoresMouseEvents = true
+            animate(window)
         }
 
         func windowWillClose(_ notification: Notification) {
+            timer?.invalidate()
+            timer = nil
             window = nil
-            isDismissing = false
             if isPresented.wrappedValue {
                 DispatchQueue.main.async { self.isPresented.wrappedValue = false }
             }
@@ -269,7 +317,7 @@ private struct BoolPopupWindowPresenter<PopupContent: View>: NSViewRepresentable
 
     static func dismantleNSView(_ nsView: NSView, coordinator: Coordinator) {
         coordinator.anchorView = nil
-        coordinator.closeWindow()
+        coordinator.window?.close()
     }
 }
 

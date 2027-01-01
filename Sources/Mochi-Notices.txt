@@ -2,7 +2,7 @@ ClipShelf 2.0 Swift adaptations
 
 Mochi Compose, Copyright 2026 mochi-compose contributors
 https://github.com/feice11/mochi-compose/tree/6fdd78d3ee126877b8bc672161ad2e8737ac10d1
-MochiMotion, MochiMotionTokens, MochiPressDeform, MochiChip, MochiSearchBar and M3Switch are adapted for SwiftUI and AppKit, including changes to geometry, animation, platform input and accessibility.
+MochiMotion, MochiMotionTokens, MochiPressDeform, MochiChip, MochiSearchBar, M3Switch, MochiFloatingToolbar, GlassBarGroup, GlassFlex and MochiDialog are adapted for SwiftUI and AppKit, including changes to geometry, animation, platform input and accessibility.
 
 Capsule 2.1.3 by Kyant
 https://github.com/Kyant0/Capsule

@@ -21,11 +21,7 @@ struct MochiSpring {
     }
 
     func progress(at time: Double) -> Double {
-        guard time > 0 else { return 0 }
-        let decay = damping / 2
-        let speed = sqrt(max(0, stiffness - decay * decay))
-        let wave = speed == 0 ? 1 + decay * time : cos(speed * time) + decay / speed * sin(speed * time)
-        return 1 - exp(-decay * time) * wave
+        advance(position: 0, velocity: 0, target: 1, by: max(0, time)).0
     }
 
     static let fast = MochiSpring(800, 0.6)
@@ -228,9 +224,13 @@ final class MochiPressView: NSView {
         (window as? FloatingPanel)?.pressTargets.add(self)
     }
 
-    func press(_ point: CGPoint) -> Bool {
+    func press(_ point: CGPoint, dragging: Bool = false) -> Bool {
         let local = convert(point, from: nil)
-        guard !isHiddenOrHasHiddenAncestor, bounds.contains(local), visibleRect.contains(local) else { return false }
+        guard !isHiddenOrHasHiddenAncestor else { return false }
+        if !dragging || itemID != nil {
+            guard bounds.contains(local), visibleRect.contains(local) else { return false }
+            if itemID == nil && !CGPath(roundedRect: bounds, cornerWidth: 22, cornerHeight: 22, transform: nil).contains(local) { return false }
+        }
         update?(CGPoint(x: local.x, y: isFlipped ? local.y : bounds.height - local.y), bounds.size)
         return true
     }
@@ -239,7 +239,7 @@ final class MochiPressView: NSView {
 }
 
 private struct MochiPressObserver: NSViewRepresentable {
-    let id: UUID
+    let id: UUID?
     let update: (CGPoint?, CGSize) -> Void
 
     func makeNSView(context: Context) -> MochiPressView {
@@ -359,5 +359,157 @@ struct CoastHeader: View {
         .animation(reduced ? nil : MochiSpring.slow.animation, value: active)
         .accessibilityHidden(true)
         .allowsHitTesting(false)
+    }
+}
+
+struct MochiGlassFlex {
+    var scale = CGSize(width: 1, height: 1)
+    var drift = CGSize.zero
+
+    init() {}
+
+    init(width: CGFloat, down: CGPoint, finger: CGPoint) {
+        let length = max(width, 160)
+        let lift = 1 + 16 / length
+        func amount(_ delta: CGFloat, _ inside: CGFloat) -> CGFloat {
+            let raw = max(0, delta * delta - inside * inside) / 6000 + inside * inside / 24000
+            let t = raw / 0.02
+            if t <= 2 { return 0.02 * tanh(t) }
+            let shoulder = tanh(CGFloat(2))
+            return 0.02 * (shoulder - (1 - shoulder * shoulder) * 2 * expm1(-(t - 2) / 2))
+        }
+        let dx = finger.x - down.x
+        let dy = finger.y - down.y
+        let ex = amount(dx, min(width, max(0, finger.x)) - down.x)
+        let ey = amount(dy, min(44, max(0, finger.y)) - down.y)
+        scale = CGSize(width: lift + ex - ey, height: lift - ex + ey)
+        drift = CGSize(width: ex * (dx < 0 ? -44 : 44), height: ey * (dy < 0 ? -44 : 44))
+    }
+}
+
+struct MochiFloatingToolbar: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @Environment(\.accessibilityReduceTransparency) private var opaque
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.shelfTheme) private var theme
+    @State private var down: CGPoint?
+    @State private var flex = MochiGlassFlex()
+    @State private var glow: CGFloat?
+    var interactive = true
+
+    func body(content: Content) -> some View {
+        let dark = scheme == .dark
+        let shape = Capsule(style: .continuous)
+        content
+            .background {
+                ZStack {
+                    if !opaque { shape.fill(.ultraThinMaterial) }
+                    shape.fill(theme.panel.opacity(opaque ? 1 : dark ? 0.18 : 0.16))
+                    shape.fill(Color.white.opacity(dark ? 0.065 : 0.24))
+                    if let glow {
+                        shape.fill(RadialGradient(colors: [Color.white.opacity(0.21), .clear],
+                                                  center: UnitPoint(x: glow, y: 0.5), startRadius: 0, endRadius: 52))
+                    }
+                    shape.strokeBorder(LinearGradient(colors: [.white.opacity(dark ? 0.29 : 0.9),
+                                                              .white.opacity(dark ? 0.06 : 0.18),
+                                                              .white.opacity(dark ? 0.14 : 0.53)],
+                                                     startPoint: .top, endPoint: .bottom), lineWidth: 0.8)
+                }
+                .contentShape(shape)
+                .onTapGesture {}
+                .shadow(color: .black.opacity(dark ? 0.18 : 0.065), radius: 8, y: 3)
+            }
+            .scaleEffect(reduced ? CGSize(width: 1, height: 1) : flex.scale)
+            .offset(reduced ? .zero : flex.drift)
+            .background {
+                if interactive {
+                    MochiPressObserver(id: nil) { point, size in
+                        let spring = point == nil ? MochiSpring(response: 0.36, ratio: 0.6) : MochiSpring(response: 0.314, ratio: 0.625)
+                        withAnimation(reduced ? nil : spring.animation) {
+                            if let point {
+                                let origin = down ?? point
+                                down = origin
+                                glow = point.x / max(1, size.width)
+                                flex = MochiGlassFlex(width: size.width, down: origin, finger: point)
+                            } else {
+                                down = nil
+                                glow = nil
+                                flex = MochiGlassFlex()
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+extension MochiSpring {
+    static let pop = MochiSpring(response: 0.36, ratio: 0.78)
+    static let settle = MochiSpring(response: 0.28, ratio: 1)
+
+    func advance(position: Double, velocity: Double, target: Double, by time: Double) -> (Double, Double) {
+        let decay = damping / 2
+        let speed = sqrt(max(0, stiffness - decay * decay))
+        let sine = speed == 0 ? time : sin(speed * time) / speed
+        let cosine = cos(speed * time)
+        let envelope = exp(-decay * time)
+        let offset = position - target
+        let x = offset * cosine + (velocity + decay * offset) * sine
+        let v = velocity * cosine - (decay * velocity + stiffness * offset) * sine
+        return (target + envelope * x, envelope * v)
+    }
+}
+
+struct MochiDialogMotion {
+    private(set) var progress = 0.0
+    private(set) var velocity = 0.0
+    private(set) var closing = false
+    private var start = 0.0
+    private var startScale = 1.12
+    private var startAlpha = 0.0
+
+    var scale: Double {
+        if closing {
+            guard start >= 0.0001 else { return 0.94 }
+            return startScale + (0.94 - startScale) * max(0, (start - progress) / start)
+        }
+        if start > 1.0001 {
+            return 1 + (startScale - 1) * min(1, max(0, (progress - 1) / (start - 1)))
+        }
+        if progress > 1 { return 1 - 0.12 * (progress - 1) }
+        guard start < 0.999 else { return startScale }
+        return startScale + (1 - startScale) * max(0, (progress - start) / (1 - start))
+    }
+
+    var alpha: Double {
+        func smoothstep(_ low: Double, _ high: Double) -> Double {
+            let t = min(1, max(0, (progress - low) / (high - low)))
+            return t * t * (3 - 2 * t)
+        }
+        if closing {
+            guard start > 0.0001 else { return 0 }
+            return startAlpha * smoothstep(max(0, start - 0.72), start)
+        }
+        if 1 - start <= 0.0001 { return progress > start ? 1 : startAlpha }
+        return startAlpha + (1 - startAlpha) * smoothstep(start, min(1, start + 0.65))
+    }
+
+    mutating func reverse() {
+        let current = (scale, alpha)
+        closing.toggle()
+        start = max(0, progress)
+        startScale = start > 0 ? current.0 : closing ? 0.94 : 1.12
+        startAlpha = start > 0 ? current.1 : 0
+    }
+
+    mutating func advance(by time: Double, reduced: Bool = false) -> Bool {
+        let target = closing ? 0.0 : 1.0
+        let spring = closing ? MochiSpring.settle : .pop
+        (progress, velocity) = spring.advance(position: progress, velocity: velocity, target: target, by: time)
+        guard reduced || (closing && alpha == 0 && velocity <= 0) ||
+                (abs(progress - target) < 0.0005 && abs(velocity) < 0.02) else { return false }
+        progress = target
+        velocity = 0
+        return true
     }
 }

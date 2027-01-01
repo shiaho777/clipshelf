@@ -108,9 +108,11 @@ class FloatingPanel: NSPanel {
         switch event.type {
         case .leftMouseDown:
             endPress()
-            activePress = pressTargets.allObjects.first { $0.press(event.locationInWindow) }
+            let targets = pressTargets.allObjects
+            activePress = targets.first { $0.itemID == nil && $0.press(event.locationInWindow) }
+                ?? targets.first { $0.itemID != nil && $0.press(event.locationInWindow) }
         case .leftMouseDragged:
-            if activePress?.press(event.locationInWindow) == false { endPress() }
+            if activePress?.press(event.locationInWindow, dragging: true) == false { endPress() }
         case .leftMouseUp:
             endPress()
         default:

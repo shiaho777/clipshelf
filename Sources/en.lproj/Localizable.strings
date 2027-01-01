@@ -6,6 +6,7 @@
 "time.justNow" = "Just now";
 "history.add.full" = "Unpin an item or raise the history limit before adding another item.";
 "history.add" = "Add";
+"history.add.collapse" = "Collapse Add Window";
 "history.add.title" = "Add to History";
 "history.add.placeholder" = "Type or paste text here";
 "history.add.drop" = "Drop an image here or click to choose";

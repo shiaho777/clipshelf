@@ -93,4 +93,63 @@ final class MochiDesignTests: XCTestCase {
         model.dismiss()
         XCTAssertTrue(model.page.items.isEmpty)
     }
+
+    func testGlassBarLiftAndDirectionalStretch() {
+        let start = CGPoint(x: 120, y: 22)
+        let press = MochiGlassFlex(width: 320, down: start, finger: start)
+        XCTAssertEqual(press.scale.width, 1.05, accuracy: 0.0001)
+        XCTAssertEqual(press.scale.height, press.scale.width)
+        XCTAssertEqual(press.drift, .zero)
+        let drag = MochiGlassFlex(width: 320, down: start, finger: CGPoint(x: 1000, y: 22))
+        XCTAssertGreaterThan(drag.scale.width, press.scale.width)
+        XCTAssertLessThan(drag.scale.height, press.scale.height)
+        XCTAssertEqual(drag.scale.width + drag.scale.height, 2.1, accuracy: 0.0001)
+        XCTAssertTrue((0.8...1).contains(drag.drift.width))
+        XCTAssertEqual(drag.drift.height, 0)
+    }
+
+    func testDialogReversesWithoutLosingScaleAlphaOrVelocity() {
+        var motion = MochiDialogMotion()
+        XCTAssertEqual(motion.scale, 1.12)
+        XCTAssertEqual(motion.alpha, 0)
+        for delay in [0.05, 0.025, 0.09, 0.06] {
+            XCTAssertFalse(motion.advance(by: delay))
+            let before = (motion.scale, motion.alpha, motion.velocity)
+            motion.reverse()
+            XCTAssertEqual(motion.scale, before.0, accuracy: 0.00001)
+            XCTAssertEqual(motion.alpha, before.1, accuracy: 0.00001)
+            XCTAssertEqual(motion.velocity, before.2)
+        }
+        XCTAssertTrue(motion.advance(by: 1))
+        XCTAssertEqual(motion.scale, 1, accuracy: 0.00001)
+        XCTAssertEqual(motion.alpha, 1, accuracy: 0.00001)
+        motion.reverse()
+        XCTAssertTrue(motion.advance(by: 0.2))
+        XCTAssertEqual(motion.scale, 0.94, accuracy: 0.00001)
+        XCTAssertEqual(motion.alpha, 0)
+    }
+
+    func testReducedMotionAndImmediateDialogReversal() {
+        var motion = MochiDialogMotion()
+        motion.reverse()
+        XCTAssertTrue(motion.advance(by: 0))
+        XCTAssertEqual(motion.alpha, 0)
+        motion.reverse()
+        XCTAssertTrue(motion.advance(by: 0, reduced: true))
+        XCTAssertEqual(motion.scale, 1)
+        XCTAssertEqual(motion.alpha, 1)
+        motion.reverse()
+        XCTAssertTrue(motion.advance(by: 0, reduced: true))
+        XCTAssertEqual(motion.alpha, 0)
+    }
+
+    func testDiscardClearsBothDraftModes() {
+        let draft = AddHistoryDraft()
+        draft.text = "unsaved"
+        draft.isImage = true
+        draft.clear()
+        XCTAssertTrue(draft.text.isEmpty)
+        XCTAssertFalse(draft.isImage)
+        XCTAssertNil(draft.image)
+    }
 }

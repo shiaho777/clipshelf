@@ -29,6 +29,8 @@ struct MenuBarView: View {
     @State private var previewItem: ClipboardItem?
     @State private var showClearConfirm = false
     @State private var showAddItem = false
+    @State private var draft = AddHistoryDraft()
+    @State private var toolbarInset: CGFloat = 60
     @State private var addedItemID: UUID?
     @State private var editingItem: ClipboardItem?
     @State private var scrollProxy: ScrollViewProxy?
@@ -116,7 +118,7 @@ struct MenuBarView: View {
             focusedIndex = newIndex
         }
         if newIndex < filteredItems.count {
-            scrollProxy?.scrollTo(filteredItems[newIndex].id, anchor: .center)
+            scrollProxy?.scrollTo(filteredItems[newIndex].id, anchor: UnitPoint(x: 0.5, y: 0.32))
         }
     }
     
@@ -427,19 +429,21 @@ struct MenuBarView: View {
                 .tracking(-0.85)
                 .foregroundStyle(DesignSystem.ink)
             Spacer()
-            Button { showAddItem = true } label: {
+            Button {
+                if !draft.isSaving { showAddItem.toggle() }
+            } label: {
                 Image(systemName: "plus")
                     .font(.system(size: 17, weight: .medium))
                     .frame(width: 32, height: 32)
                     .foregroundStyle(DesignSystem.ink)
                     .background(theme.container.opacity(0.76), in: Circle())
-                    .rotationEffect(.degrees(showAddItem && !reduceMotion ? 45 : 0))
-                    .animation(reduceMotion ? nil : MochiSpring.fast.animation, value: showAddItem)
+                    .rotationEffect(.degrees(showAddItem ? 45 : 0))
+                    .animation(reduceMotion ? nil : (showAddItem ? MochiSpring.pop : .settle).animation, value: showAddItem)
             }
             .buttonStyle(ShelfButtonStyle())
             .keyboardShortcut("n", modifiers: .command)
-            .help(lang.l("history.add"))
-            .accessibilityLabel(lang.l("history.add"))
+            .help(lang.l(showAddItem ? "history.add.collapse" : "history.add"))
+            .accessibilityLabel(lang.l(showAddItem ? "history.add.collapse" : "history.add"))
         }
         .padding(.horizontal, compact ? 16 : 23)
         .frame(height: compact ? 54 : 65)
@@ -502,6 +506,59 @@ struct MenuBarView: View {
         }
     }
 
+    private var bottomToolbar: some View {
+        VStack(spacing: 0) {
+            AutoPasteControl(inSettings: false)
+                .modifier(MochiFloatingToolbar(interactive: false))
+                .padding(.horizontal, compact ? 10 : 16)
+            HStack(spacing: 5) {
+                if isMultiSelectMode {
+                    Text(lang.l("multiselect.count", selectedItemIDs.count))
+                        .font(.system(size: 11, weight: .medium, design: .rounded))
+                        .foregroundStyle(DesignSystem.ink)
+                        .monospacedDigit()
+                    Spacer()
+                    HStack(spacing: 6) {
+                        if selectedItemIDs.count == 2 {
+                            BottomBarButton(icon: "arrow.left.arrow.right", label: lang.l("multiselect.compare")) { compareSelected() }
+                                .font(.system(size: 11, weight: .medium))
+                                .disabled(search.isReplacing)
+                        }
+                        BottomBarButton(icon: "arrow.triangle.merge", label: lang.l("multiselect.merge")) { mergeAndCopySelected() }
+                            .font(.system(size: 11, weight: .medium))
+                            .disabled(search.isReplacing || selectedItemIDs.isEmpty)
+                        BottomBarButton(icon: "xmark", label: lang.l("button.cancel")) { toggleMultiSelect() }
+                            .font(.system(size: 11, weight: .medium))
+                    }
+                } else {
+                    Text(resultCount)
+                        .font(.system(size: 11, weight: .medium, design: .rounded))
+                        .foregroundStyle(DesignSystem.ink)
+                        .monospacedDigit()
+                        .layoutPriority(1)
+                    ShelfKey(text: HotKeyManager.shared.mainHotKey.displayString)
+                        .fixedSize()
+                        .help(lang.l("hotkey.main"))
+                    Spacer(minLength: 0)
+                    HStack(spacing: 2) {
+                        BottomBarButton(icon: "checklist", label: lang.l("multiselect.title")) { toggleMultiSelect() }
+                        utilities
+                        SheetHeaderIconButton(icon: "xmark", help: lang.l("panel.close")) {
+                            if let panel = NSApp.keyWindow as? FloatingPanel { panel.requestClose() }
+                        }
+                    }
+                }
+            }
+            .padding(.leading, compact ? 11 : 16)
+            .padding(.trailing, compact ? 6 : 9)
+            .lineLimit(1)
+            .frame(height: 44)
+            .modifier(MochiFloatingToolbar())
+            .padding(.horizontal, compact ? 10 : 16)
+        }
+        .padding(.vertical, 8)
+    }
+
     private var historyContent: some View {
         VStack(spacing: 0) {
             toolbar
@@ -520,34 +577,37 @@ struct MenuBarView: View {
 
             ScrollViewReader { proxy in
                 ScrollView {
-                    if filteredItems.isEmpty && search.isSearching {
-                        ProgressView()
-                            .controlSize(.small)
-                            .padding(.vertical, 60)
-                    } else if filteredItems.isEmpty && showOnboarding && searchText.isEmpty && filterType == .all {
-                        OnboardingView {
-                            withAnimation(reduceMotion ? nil : MochiSpring.standard.animation) {
-                                showOnboarding = false
-                            }
-                            UserDefaults.standard.set(true, forKey: "hasCompletedOnboarding")
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 20)
-                    } else if filteredItems.isEmpty {
-                        EmptyStateView(
-                            icon: searchText.isEmpty ? "clipboard" : "magnifyingglass",
-                            message: searchText.isEmpty ? lang.l("empty.message") : lang.l("search.noResults"),
-                            actionTitle: searchText.isEmpty ? nil : lang.l("search.clearSearch"),
-                            action: searchText.isEmpty ? nil : {
+                    VStack(spacing: 0) {
+                        if filteredItems.isEmpty && search.isSearching {
+                            ProgressView()
+                                .controlSize(.small)
+                                .padding(.vertical, 60)
+                        } else if filteredItems.isEmpty && showOnboarding && searchText.isEmpty && filterType == .all {
+                            OnboardingView {
                                 withAnimation(reduceMotion ? nil : MochiSpring.standard.animation) {
-                                    searchText = ""
+                                    showOnboarding = false
                                 }
+                                UserDefaults.standard.set(true, forKey: "hasCompletedOnboarding")
                             }
-                        )
-                        .padding(.vertical, 60)
-                    } else {
-                        historyList()
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 20)
+                        } else if filteredItems.isEmpty {
+                            EmptyStateView(
+                                icon: searchText.isEmpty ? "clipboard" : "magnifyingglass",
+                                message: searchText.isEmpty ? lang.l("empty.message") : lang.l("search.noResults"),
+                                actionTitle: searchText.isEmpty ? nil : lang.l("search.clearSearch"),
+                                action: searchText.isEmpty ? nil : {
+                                    withAnimation(reduceMotion ? nil : MochiSpring.standard.animation) {
+                                        searchText = ""
+                                    }
+                                }
+                            )
+                            .padding(.vertical, 60)
+                        } else {
+                            historyList()
+                        }
                     }
+                    .padding(.bottom, toolbarInset)
                 }
                 .onAppear { scrollProxy = proxy }
                 .onDisappear { scrollProxy = nil }
@@ -560,7 +620,9 @@ struct MenuBarView: View {
                 onArrowPressed: { moveFocus($0) },
                 onEnterPressed: { confirmFocused(asPlainText: $0) },
                 onEscPressed: {
-                    if isMultiSelectMode {
+                    if showAddItem {
+                        if !draft.isSaving { showAddItem = false }
+                    } else if isMultiSelectMode {
                         toggleMultiSelect()
                     } else if !searchText.isEmpty {
                         withAnimation(reduceMotion ? nil : MochiSpring.standard.animation) { searchText = "" }
@@ -588,49 +650,10 @@ struct MenuBarView: View {
                     }
                 }
             ))
-            
-            AutoPasteControl(inSettings: false)
-            HStack(spacing: 5) {
-                if isMultiSelectMode {
-                    Text(lang.l("multiselect.count", selectedItemIDs.count))
-                        .font(.system(size: 11, weight: .medium, design: .rounded))
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
-                    Spacer()
-                    HStack(spacing: 6) {
-                        if selectedItemIDs.count == 2 {
-                            BottomBarButton(icon: "arrow.left.arrow.right", label: lang.l("multiselect.compare")) { compareSelected() }
-                                .font(.system(size: 11, weight: .medium))
-                                .disabled(search.isReplacing)
-                        }
-                        BottomBarButton(icon: "arrow.triangle.merge", label: lang.l("multiselect.merge")) { mergeAndCopySelected() }
-                            .font(.system(size: 11, weight: .medium))
-                            .disabled(search.isReplacing || selectedItemIDs.isEmpty)
-                        BottomBarButton(icon: "xmark", label: lang.l("button.cancel")) { toggleMultiSelect() }
-                            .font(.system(size: 11, weight: .medium))
-                    }
-                } else {
-                    Text(resultCount)
-                        .font(.system(size: 11, weight: .medium, design: .rounded))
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
-                        .layoutPriority(1)
-                    ShelfKey(text: HotKeyManager.shared.mainHotKey.displayString)
-                        .fixedSize()
-                        .help(lang.l("hotkey.main"))
-                    Spacer(minLength: 0)
-                    HStack(spacing: 2) {
-                        BottomBarButton(icon: "checklist", label: lang.l("multiselect.title")) { toggleMultiSelect() }
-                        utilities
-                        SheetHeaderIconButton(icon: "xmark", help: lang.l("panel.close")) {
-                            if let panel = NSApp.keyWindow as? FloatingPanel { panel.requestClose() }
-                        }
-                    }
-                }
+            .overlay(alignment: .bottom) {
+                bottomToolbar
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { toolbarInset = $0 }
             }
-            .padding(.horizontal, 14)
-            .lineLimit(1)
-            .padding(.vertical, 9)
         }
         .frame(minWidth: 300, maxWidth: .infinity)
         .onAppear {
@@ -692,10 +715,11 @@ struct MenuBarView: View {
             }
         }
         .popupWindow(isPresented: $showAddItem, size: WindowLayout.editorSize) {
-            AddHistoryItemSheet(clipboardManager: clipboardManager) { item in
+            AddHistoryItemSheet(clipboardManager: clipboardManager, draft: draft) { item in
                 searchText = ""
                 filterType = .all
                 addedItemID = item.id
+                draft = AddHistoryDraft()
                 showAddItem = false
             }
         }
