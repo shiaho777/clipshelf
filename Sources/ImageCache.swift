@@ -2,6 +2,8 @@ import Foundation
 import AppKit
 import ImageIO
 import CryptoKit
+import Compression
+import zlib
 
 class ImageCache {
     static let shared = ImageCache()
@@ -18,6 +20,7 @@ class ImageCache {
     private final class ThumbnailLoad {
         let done = DispatchGroup()
         var data: Data?
+        var bitmap: CGImage?
 
         init() { done.enter() }
     }
@@ -131,7 +134,7 @@ class ImageCache {
         thumbnailCache.object(forKey: "\(fileName)#thumb#\(Self.panelThumbnailSize)" as NSString)
     }
 
-    func loadPanelThumbnail(at url: URL) -> Data? {
+    func loadPanelThumbnail(at url: URL) -> CGImage? {
         guard !Task.isCancelled else { return nil }
         return autoreleasepool {
             loadPanelThumbnail(for: url.lastPathComponent) {
@@ -141,17 +144,21 @@ class ImageCache {
         }
     }
 
-    func loadPanelThumbnail(for fileName: String, dataLoader: () -> Data?) -> Data? {
-        thumbnailData(for: fileName, maxPixelSize: Self.panelThumbnailSize, retainData: false, dataLoader: dataLoader)
+    func loadPanelThumbnail(for fileName: String, dataLoader: () -> Data?) -> CGImage? {
+        loadThumbnail(for: fileName, maxPixelSize: Self.panelThumbnailSize, panel: true, dataLoader: dataLoader)?.bitmap
     }
 
-    func thumbnailData(for fileName: String, maxPixelSize: Int, retainData: Bool = true, dataLoader: () -> Data?) -> Data? {
-        let key = "\(fileName)#thumb#\(maxPixelSize)"
-        let cacheKey = key as NSString
-        if let cached = thumbnailDataCache.object(forKey: cacheKey) {
-            return Data(referencing: cached)
-        }
-        if !retainData, thumbnailCache.object(forKey: cacheKey) != nil { return nil }
+    func thumbnailData(for fileName: String, maxPixelSize: Int, dataLoader: () -> Data?) -> Data? {
+        let key = "\(fileName)#thumb#\(maxPixelSize)" as NSString
+        if let cached = thumbnailDataCache.object(forKey: key) { return Data(referencing: cached) }
+        return loadThumbnail(for: fileName, maxPixelSize: maxPixelSize, panel: false, dataLoader: dataLoader)?.data
+    }
+
+    private func loadThumbnail(for fileName: String, maxPixelSize: Int, panel: Bool, retry: Bool = true, dataLoader: () -> Data?) -> ThumbnailLoad? {
+        let token = "\(fileName)#thumb#\(maxPixelSize)"
+        let cacheKey = token as NSString
+        if panel, thumbnailCache.object(forKey: cacheKey) != nil { return nil }
+        let key = panel ? token + "#panel" : token
         let (load, owner, generation) = lock.withLock {
             if let pending = thumbnailLoads[key] { return (pending, false, thumbnailGeneration) }
             let load = ThumbnailLoad()
@@ -161,43 +168,78 @@ class ImageCache {
         guard owner else {
             load.done.wait()
             guard !Task.isCancelled else { return nil }
-            return load.data ?? makeThumbnailData(maxPixelSize: maxPixelSize, dataLoader: dataLoader)?.data
+            if load.bitmap != nil || load.data != nil { return load }
+            guard retry, lock.withLock({ generation == thumbnailGeneration }) else { return nil }
+            return loadThumbnail(for: fileName, maxPixelSize: maxPixelSize, panel: panel, retry: false, dataLoader: dataLoader)
         }
         defer {
             lock.withLock { if thumbnailLoads[key] === load { thumbnailLoads[key] = nil } }
             load.done.leave()
         }
         guard !Task.isCancelled else { return nil }
-        if !retainData, thumbnailCache.object(forKey: cacheKey) != nil { return nil }
-        if let cached = thumbnailDataCache.object(forKey: cacheKey) {
-            load.data = Data(referencing: cached)
-            return load.data
+        if panel, thumbnailCache.object(forKey: cacheKey) != nil { return nil }
+        if !panel, let data = thumbnailDataCache.object(forKey: cacheKey) {
+            load.data = Data(referencing: data)
+            return load
         }
-        let diskData = loadThumbnailDataFromDisk(fileName: fileName, maxPixelSize: maxPixelSize)
-        let result: Data
+        let url = thumbnailDiskFileURL(fileName: fileName, maxPixelSize: maxPixelSize)
+        let rasterURL = maxPixelSize == Self.panelThumbnailSize ? url?.deletingPathExtension().appendingPathExtension("lz4") : nil
         let bitmap: CGImage
-        let shouldPersist: Bool
-        if let diskData, let image = decodedThumbnail(diskData, maxPixelSize: maxPixelSize) {
-            result = diskData
+        var writeURL: URL?
+        var obsoleteURL: URL?
+        var encoded: Data?
+        if let rasterURL, let bytes = try? Data(contentsOf: rasterURL), let image = PanelRaster.decode(bytes) {
             bitmap = image
-            shouldPersist = false
-        } else if let thumbnail = makeThumbnailData(maxPixelSize: maxPixelSize, dataLoader: dataLoader) {
-            (result, bitmap) = thumbnail
-            shouldPersist = true
+            if !panel { encoded = pngData(image) }
         } else {
-            return nil
+            let disk = url.flatMap { try? Data(contentsOf: $0) }
+            let hit = disk.flatMap { decodedThumbnail($0, maxPixelSize: maxPixelSize) }
+            guard let image = hit ?? dataLoader().flatMap({ decodedThumbnail($0, maxPixelSize: maxPixelSize) }) else { return nil }
+            bitmap = image
+            if panel, let rasterURL, let bytes = PanelRaster.encode(image) {
+                encoded = bytes
+                writeURL = rasterURL
+                if disk != nil { obsoleteURL = url }
+            } else if hit != nil {
+                encoded = disk
+            } else if !panel || url != nil {
+                encoded = pngData(image)
+                writeURL = url
+            }
         }
         let image = NSImage(cgImage: bitmap, size: NSSize(width: bitmap.width, height: bitmap.height))
-        load.data = result
-        let shouldSave = lock.withLock {
+        load.bitmap = bitmap
+        if !panel { load.data = encoded }
+        let accepted = lock.withLock {
             guard thumbnailGeneration == generation else { return false }
             thumbnailSizes.insert(maxPixelSize)
-            if retainData { thumbnailDataCache.setObject(result as NSData, forKey: cacheKey, cost: result.count) }
+            if let data = load.data { thumbnailDataCache.setObject(data as NSData, forKey: cacheKey, cost: data.count) }
             thumbnailCache.setObject(image, forKey: cacheKey, cost: bitmap.bytesPerRow * bitmap.height)
-            return shouldPersist
+            return true
         }
-        if shouldSave { saveThumbnailDataToDisk(result, fileName: fileName, maxPixelSize: maxPixelSize) }
-        return result
+        if accepted, let writeURL, let encoded {
+            publish(encoded, to: writeURL, replacing: obsoleteURL, generation: generation)
+        }
+        return load
+    }
+
+    private func publish(_ data: Data, to url: URL, replacing obsolete: URL?, generation: UInt64) {
+        let directory = url.deletingLastPathComponent()
+        let temporary = directory.appendingPathComponent(UUID().uuidString)
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try data.write(to: temporary)
+            lock.withLock {
+                guard thumbnailGeneration == generation,
+                      rename(temporary.path, url.path) == 0 else {
+                    unlink(temporary.path)
+                    return
+                }
+                if let obsolete { unlink(obsolete.path) }
+            }
+        } catch {
+            try? FileManager.default.removeItem(at: temporary)
+        }
     }
 
     private func decodedThumbnail(_ data: Data, maxPixelSize: Int) -> CGImage? {
@@ -210,15 +252,14 @@ class ImageCache {
         ] as CFDictionary)
     }
 
-    private func makeThumbnailData(maxPixelSize: Int, dataLoader: () -> Data?) -> (data: Data, bitmap: CGImage)? {
-        guard let data = dataLoader(), let cgImage = decodedThumbnail(data, maxPixelSize: maxPixelSize) else { return nil }
+    private func pngData(_ cgImage: CGImage) -> Data? {
         let output = NSMutableData()
         guard let destination = CGImageDestinationCreateWithData(output, "public.png" as CFString, 1, nil) else {
             return nil
         }
         CGImageDestinationAddImage(destination, cgImage, nil)
         guard CGImageDestinationFinalize(destination) else { return nil }
-        return (output as Data, cgImage)
+        return output as Data
     }
 
     func cachedThumbnail(for fileName: String, maxPixelSize: Int) -> NSImage? {
@@ -230,28 +271,11 @@ class ImageCache {
         return thumbnail(for: fileName, maxPixelSize: maxPixelSize) { Data(referencing: data) }
     }
     
-    private func loadThumbnailDataFromDisk(fileName: String, maxPixelSize: Int) -> Data? {
-        guard let url = thumbnailDiskFileURL(fileName: fileName, maxPixelSize: maxPixelSize, createDirectory: false) else {
-            return nil
-        }
-        return try? Data(contentsOf: url, options: [.mappedIfSafe])
-    }
-
-    private func saveThumbnailDataToDisk(_ data: Data, fileName: String, maxPixelSize: Int) {
-        guard let url = thumbnailDiskFileURL(fileName: fileName, maxPixelSize: maxPixelSize, createDirectory: true) else {
-            return
-        }
-        try? data.write(to: url, options: .atomic)
-    }
-
-    private func thumbnailDiskFileURL(fileName: String, maxPixelSize: Int, createDirectory: Bool) -> URL? {
+    private func thumbnailDiskFileURL(fileName: String, maxPixelSize: Int) -> URL? {
         guard let root = lock.withLock({ thumbnailDiskCacheDirectory }) else {
             return nil
         }
         let directory = root.appendingPathComponent(Self.diskKey(for: fileName), isDirectory: true)
-        if createDirectory {
-            try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        }
         return directory.appendingPathComponent("\(maxPixelSize).png")
     }
 
@@ -299,6 +323,64 @@ class ImageCache {
         }
         if let root = lock.withLock({ thumbnailDiskCacheDirectory }) {
             try? FileManager.default.removeItem(at: root.appendingPathComponent(Self.diskKey(for: fileName), isDirectory: true))
+        }
+    }
+}
+
+enum PanelRaster {
+    private static let limit = 64 * 1024
+    private static let headerSize = 5
+    private static let checksumSize = MemoryLayout<UInt32>.size
+    private static let rgb = CGColorSpace(name: CGColorSpace.sRGB)!
+    private static let formats: [CGImageAlphaInfo] = [.noneSkipLast, .premultipliedLast, .premultipliedFirst, .noneSkipFirst]
+
+    static func encode(_ image: CGImage) -> Data? {
+        guard image.width <= ImageCache.panelThumbnailSize, image.height <= ImageCache.panelThumbnailSize,
+              image.bitsPerPixel == 32, image.bitsPerComponent == 8, image.bytesPerRow == image.width * 4,
+              image.colorSpace == rgb, image.decode == nil, image.renderingIntent == .defaultIntent,
+              let format = formats.firstIndex(where: { $0.rawValue == image.bitmapInfo.rawValue }),
+              let pixels = image.dataProvider?.data, let source = CFDataGetBytePtr(pixels) else { return nil }
+        let count = image.bytesPerRow * image.height
+        guard CFDataGetLength(pixels) >= count else { return nil }
+        let capacity = min(limit, count)
+        return withUnsafeTemporaryAllocation(of: UInt8.self, capacity: capacity) { output in
+            let length = compression_encode_buffer(output.baseAddress!, capacity, source, count, nil, COMPRESSION_LZ4)
+            guard length > 0 else { return nil }
+            var result = Data([1, UInt8(image.width), UInt8(image.height), UInt8(format), image.shouldInterpolate ? 1 : 0])
+            result.append(output.baseAddress!, count: length)
+            var checksum = result.withUnsafeBytes { raw in
+                UInt32(crc32(0, raw.bindMemory(to: UInt8.self).baseAddress, uInt(raw.count))).littleEndian
+            }
+            withUnsafeBytes(of: &checksum) { result.append(contentsOf: $0) }
+            return result
+        }
+    }
+
+    static func decode(_ data: Data) -> CGImage? {
+        data.withUnsafeBytes { raw -> CGImage? in
+            let bytes = raw.bindMemory(to: UInt8.self)
+            let end = bytes.count - checksumSize
+            guard end > headerSize, end <= headerSize + limit, bytes[0] == 1, bytes[4] <= 1,
+                  UInt32(crc32(0, bytes.baseAddress, uInt(end))) == UInt32(littleEndian: raw.loadUnaligned(fromByteOffset: end, as: UInt32.self)) else { return nil }
+            let width = Int(bytes[1]), height = Int(bytes[2]), index = Int(bytes[3])
+            guard width > 0, height > 0, max(width, height) <= ImageCache.panelThumbnailSize,
+                  formats.indices.contains(index) else { return nil }
+            let count = width * height * 4
+            guard let pixels = mmap(nil, count + 1, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0),
+                  pixels != MAP_FAILED else { return nil }
+            let written = compression_decode_buffer(
+                pixels.assumingMemoryBound(to: UInt8.self), count + 1,
+                bytes.baseAddress! + headerSize, end - headerSize, nil, COMPRESSION_LZ4
+            )
+            guard written == count, let provider = CGDataProvider(dataInfo: nil, data: pixels, size: count, releaseData: { _, address, size in
+                munmap(UnsafeMutableRawPointer(mutating: address), size + 1)
+            }) else {
+                munmap(pixels, count + 1)
+                return nil
+            }
+            return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4,
+                           space: rgb, bitmapInfo: CGBitmapInfo(rawValue: formats[index].rawValue),
+                           provider: provider, decode: nil, shouldInterpolate: bytes[4] == 1, intent: .defaultIntent)
         }
     }
 }

@@ -138,12 +138,27 @@ enum SecretMasker {
     }
 }
 
+struct ImageRowText {
+    let recognized: String
+    let title: String?
+
+    init?(item: ClipboardItem, unlocked: Bool) {
+        guard item.type == .image, !item.isSensitive || unlocked,
+              let text = item.recognizedText else { return nil }
+        recognized = text
+        title = OCRTextQuality.usableText(from: text).map {
+            String($0.prefix(60).prefix(while: { !$0.isNewline }))
+        }
+    }
+}
+
 struct ClipboardItemRow: View {
 
     let item: ClipboardItem
     @State private var colorFormat: ColorFormat?
     var image: NSImage? = nil
     var imageURL: URL? = nil
+    var imageText: ImageRowText? = nil
     var isFocused: Bool = false
     var keyboardFocus: Bool = false
     var compact: Bool = false
@@ -229,6 +244,20 @@ struct ClipboardItemRow: View {
         (isHovered || isFocused && keyboardFocus) && onSelect == nil && (!item.isSensitive || isUnlocked)
     }
 
+    @ViewBuilder
+    private var imageTitle: some View {
+        if let title = imageText?.title {
+            highlightedDisplayText(title, original: title)
+                .font(rowFont)
+                .foregroundStyle(rowInk)
+                .lineLimit(1)
+        } else {
+            Text(lang.l("item.image"))
+                .font(rowFont)
+                .foregroundStyle(rowInk)
+        }
+    }
+
     private var rowText: String {
         item.text.textForDisplay(upTo: 2048)
     }
@@ -260,34 +289,24 @@ struct ClipboardItemRow: View {
                     }
                 }
             } else if item.type == .image {
-                HStack(spacing: 14) {
-                    RowThumbnail(
-                        fileName: imageURL?.lastPathComponent ?? item.imageFileName,
-                        imageURL: imageURL, fallback: image, loaded: $loadedImage
-                    )
-                    VStack(alignment: .leading, spacing: 3) {
+                RowThumbnail(
+                    fileName: imageURL?.lastPathComponent ?? item.imageFileName,
+                    imageURL: imageURL, fallback: image, loaded: $loadedImage
+                )
+                VStack(alignment: .leading, spacing: 3) {
+                    if item.isScreenshot {
                         HStack(spacing: 5) {
-                            if let ocr = OCRTextQuality.usableText(from: item.ocrText) {
-                                let title = String(ocr.prefix(60).prefix(while: { !$0.isNewline }))
-                                highlightedDisplayText(title, original: title)
-                                    .font(rowFont)
-                                    .foregroundStyle(rowInk)
-                                    .lineLimit(1)
-                            } else {
-                                Text(lang.l("item.image"))
-                                    .font(rowFont)
-                                    .foregroundStyle(rowInk)
-                            }
-                            if item.isScreenshot {
-                                TagBadge(
-                                    lang.l("item.screenshot"),
-                                    systemImage: "camera.viewfinder",
-                                    color: .blue
-                                )
-                            }
+                            imageTitle
+                            TagBadge(
+                                lang.l("item.screenshot"),
+                                systemImage: "camera.viewfinder",
+                                color: .blue
+                            )
                         }
-                        metaLine
+                    } else {
+                        imageTitle
                     }
+                    metaLine
                 }
             } else if item.type == .fileURL {
                 HistoryGlyph(symbol: item.isScreenshot ? "camera.viewfinder" : "folder.fill", tint: .orange)
@@ -597,7 +616,7 @@ struct ClipboardItemRow: View {
                 Image(systemName: "doc.on.clipboard")
                     .foregroundStyle(.secondary)
             }
-            Text(locked ? lang.l("item.sensitive.title") : item.type == .image ? (OCRTextQuality.usableText(from: item.ocrText) ?? lang.l("item.image")) : String(preview.prefix(48)))
+            Text(locked ? lang.l("item.sensitive.title") : item.type == .image ? (OCRTextQuality.usableText(from: imageText?.recognized) ?? lang.l("item.image")) : String(preview.prefix(48)))
                 .font(.system(size: 11))
                 .lineLimit(1)
         }
@@ -618,7 +637,7 @@ struct ClipboardItemRow: View {
         if item.isPinned { extras.append(lang.l("a11y.pinned")) }
         if item.isSensitive { extras.append(lang.l("a11y.sensitive")) }
         let suffix = extras.isEmpty ? "" : ", " + extras.joined(separator: ", ")
-        let content = item.type == .image ? (item.recognizedText ?? lang.l("item.image")) : preview
+        let content = item.type == .image ? (imageText?.recognized ?? lang.l("item.image")) : preview
         return "\(typeDesc)\(suffix): \(content)"
     }
 
@@ -669,7 +688,7 @@ private struct RowThumbnail: View {
 
     var body: some View {
         Group {
-            if let thumbnail = loaded ?? fallback ?? cached {
+            if let thumbnail = loaded ?? fallback {
                 Image(nsImage: thumbnail)
                     .resizable()
                     .aspectRatio(contentMode: .fill)
@@ -680,24 +699,26 @@ private struct RowThumbnail: View {
                             .font(.system(size: 16))
                             .foregroundStyle(.tertiary)
                     }
+                    .task(id: fileName) { await load() }
             }
         }
         .frame(width: 46, height: 46)
         .clipShape(MochiRectangle(radius: 14))
-        .task(id: fileName) {
-            guard let fileName, loaded == nil, fallback == nil, !Task.isCancelled else { return }
-            if let cached {
-                loaded = cached
-                return
-            }
-            let url = imageURL ?? AppStoragePaths.defaultStorageDirectory()
-                .appendingPathComponent("images", isDirectory: true)
-                .appendingPathComponent(fileName)
-            let task = Task.detached(priority: .utility) { ImageCache.shared.loadPanelThumbnail(at: url) }
-            let data = await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
-            guard !Task.isCancelled else { return }
-            loaded = cached ?? data.flatMap(NSImage.init(data:))
+    }
+
+    private func load() async {
+        guard let fileName, !Task.isCancelled else { return }
+        if let cached {
+            loaded = cached
+            return
         }
+        let url = imageURL ?? AppStoragePaths.defaultStorageDirectory()
+            .appendingPathComponent("images", isDirectory: true)
+            .appendingPathComponent(fileName)
+        let task = Task.detached(priority: .utility) { ImageCache.shared.loadPanelThumbnail(at: url) }
+        let bitmap = await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
+        guard !Task.isCancelled else { return }
+        loaded = cached ?? bitmap.map { NSImage(cgImage: $0, size: NSSize(width: $0.width, height: $0.height)) }
     }
 }
 

@@ -237,11 +237,19 @@ final class HistorySearchCoverageTests: XCTestCase {
         panel.isReleasedWhenClosed = false
         let view = NSView()
         panel.contentView = view
+        let target = MochiPressView()
+        view.addSubview(target)
+        target.update = { _, _ in }
+        panel.registerForDraggedTypes([.fileURL])
+        XCTAssertTrue(panel.pressTargets.contains(target))
         XCTAssertTrue(view.window === panel)
         panel.disposeClipboardPanel()
         XCTAssertNil(view.window)
         XCTAssertNil(panel.contentView)
         XCTAssertNil(panel.delegate)
+        XCTAssertNil(target.update)
+        XCTAssertNil(target.superview)
+        XCTAssertTrue(panel.pressTargets.allObjects.isEmpty)
     }
 
     func testCompressedPreviewsPreserveGraphemesAcrossDecodeBoundaries() {

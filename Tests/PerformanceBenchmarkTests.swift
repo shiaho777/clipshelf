@@ -386,6 +386,80 @@ final class PerformanceBenchmarkTests: XCTestCase {
         XCTAssertNil(window.next(after: 1, count: 0, revision: second))
     }
 
+    func testImageRowTextRespectsLockAndPreservesFullAccessibilityText() throws {
+        let recognized = "Design review at noon\nSecond line"
+        let item = ClipboardItem(type: .image, ocrText: recognized, isSensitive: true)
+        XCTAssertNil(ImageRowText(item: item, unlocked: false))
+        let details = try XCTUnwrap(ImageRowText(item: item, unlocked: true))
+        XCTAssertEqual(details.title, "Design review at noon")
+        XCTAssertEqual(details.recognized, recognized)
+        XCTAssertNil(ImageRowText(item: ClipboardItem(type: .image, ocrText: "one"), unlocked: false)?.title)
+    }
+
+    func testPanelRasterPreservesPixelsAndRejectsDamagedEntries() throws {
+        let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+        let pixels = Data((0..<(160 * 80)).flatMap { i -> [UInt8] in [UInt8(i % 64), 64, 32, 128] })
+        let provider = try XCTUnwrap(CGDataProvider(data: pixels as CFData))
+        let image = try XCTUnwrap(CGImage(width: 160, height: 80, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: 640,
+                                          space: space, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                                          provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent))
+        let wide = try XCTUnwrap(CGColorSpace(name: CGColorSpace.displayP3))
+        XCTAssertNil(PanelRaster.encode(try XCTUnwrap(image.copy(colorSpace: wide))))
+        var bytes = try XCTUnwrap(PanelRaster.encode(image))
+        let restored = try XCTUnwrap(PanelRaster.decode(bytes))
+        XCTAssertEqual(restored.width, image.width)
+        XCTAssertEqual(restored.height, image.height)
+        XCTAssertEqual(restored.bitmapInfo, image.bitmapInfo)
+        XCTAssertEqual(restored.shouldInterpolate, image.shouldInterpolate)
+        XCTAssertEqual(restored.colorSpace, image.colorSpace)
+        let decoded = try XCTUnwrap(restored.dataProvider?.data) as Data
+        XCTAssertEqual(decoded.prefix(pixels.count), pixels)
+        XCTAssertNil(PanelRaster.decode(Data()))
+        XCTAssertNil(PanelRaster.decode(bytes.dropLast()))
+        bytes[bytes.count / 2] ^= 1
+        XCTAssertNil(PanelRaster.decode(bytes))
+    }
+
+    func testPanelCacheMigratesPNGAndRebuildsCorruptRasterFromOriginal() throws {
+        let cache = ImageCache()
+        cache.configureThumbnailDiskCache(directory: tempDir)
+        let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+        let context = try XCTUnwrap(CGContext(data: nil, width: 640, height: 320, bitsPerComponent: 8, bytesPerRow: 2560,
+                                              space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.setFillColor(red: 0.1, green: 0.5, blue: 0.8, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: 640, height: 320))
+        let original = NSMutableData()
+        let destination = try XCTUnwrap(CGImageDestinationCreateWithData(original, "public.png" as CFString, 1, nil))
+        CGImageDestinationAddImage(destination, try XCTUnwrap(context.makeImage()), nil)
+        XCTAssertTrue(CGImageDestinationFinalize(destination))
+        let name = "migration.png"
+        let size = ImageCache.panelThumbnailSize
+        let png = try XCTUnwrap(cache.thumbnailData(for: name, maxPixelSize: size) { original as Data })
+        cache.clearAll()
+        let first = try XCTUnwrap(cache.loadPanelThumbnail(for: name) { nil })
+        XCTAssertEqual(first.width, size)
+        let folder = try XCTUnwrap(FileManager.default.contentsOfDirectory(at: tempDir, includingPropertiesForKeys: nil).first)
+        let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+        XCTAssertEqual(files.count, 1)
+        let file = try XCTUnwrap(files.first)
+        XCTAssertEqual(file.pathExtension, "lz4")
+        cache.clearAll()
+        let reloaded = try XCTUnwrap(cache.loadPanelThumbnail(for: name) { nil })
+        XCTAssertEqual(reloaded.height, 80)
+        XCTAssertNotNil(cache.thumbnailData(for: name, maxPixelSize: size) { nil }.flatMap(NSImage.init(data:)))
+        cache.clearAll()
+        try png.prefix(16).write(to: file)
+        var calls = 0
+        let rebuilt = cache.loadPanelThumbnail(for: name) {
+            calls += 1
+            return original as Data
+        }
+        XCTAssertEqual(calls, 1)
+        XCTAssertEqual(rebuilt?.height, 80)
+        cache.removeShared(fileName: name)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path))
+    }
+
     func testPanelThumbnailReusesDiskEntryWithoutRetainingFullImage() throws {
         let cache = ImageCache()
         let source = tempDir.appendingPathComponent("海边.png")

@@ -259,6 +259,7 @@ struct MenuBarView: View {
             item: item,
             image: thumbnail,
             imageURL: imageURL,
+            imageText: ImageRowText(item: item, unlocked: state.unlocked),
             isFocused: highlight != .none,
             keyboardFocus: highlight == .keyboard,
             compact: state.compact,

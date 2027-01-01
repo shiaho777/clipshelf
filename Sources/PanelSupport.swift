@@ -84,7 +84,11 @@ extension NSPanel {
             panel.pressTargets.removeAllObjects()
         }
         makeFirstResponder(nil)
+        unregisterDraggedTypes()
         contentView?.layer?.removeAllAnimations()
+        for view in contentView?.subviews ?? [] {
+            view.removeFromSuperview()
+        }
         contentView = nil
         close()
     }
