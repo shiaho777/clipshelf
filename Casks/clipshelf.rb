@@ -1,6 +1,6 @@
 cask "clipshelf" do
-  version "1.2.2"
-  sha256 "aea1b0c8e1b5217665bc61ba5af9e31223789e18c1a58f5c6bc03ae24f5d5b6d"
+  version "2.0.0"
+  sha256 "eea7c0d063e649b5559513dba536e034ea69c9a63ad8533807c4d2b1ed5a3966"
 
   url "https://github.com/shiaho777/clipshelf/releases/download/v#{version}/ClipShelf-#{version}.dmg"
   name "ClipShelf"
@@ -12,6 +12,7 @@ cask "clipshelf" do
     strategy :github_latest
   end
 
+  depends_on arch: :arm64
   depends_on macos: ">= :ventura"
 
   app "ClipShelf.app"

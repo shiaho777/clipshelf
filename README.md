@@ -9,12 +9,14 @@
     <a href="https://github.com/shiaho777/clipshelf/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/shiaho777/clipshelf/ci.yml?branch=main&amp;label=CI" alt="Build and tests"></a>
   </p>
   <p>
-    <a href="https://github.com/shiaho777/clipshelf/releases/download/v1.4.7/ClipShelf-1.4.7.dmg"><img src="assets/readme/download-en.svg" width="218" alt="Download ClipShelf 1.4.7 DMG"></a>
+    <a href="https://github.com/shiaho777/clipshelf/releases/download/v2.0.0/ClipShelf-2.0.0.dmg"><img src="assets/readme/download-en.svg" width="218" alt="Download ClipShelf 2.0.0 DMG"></a>
     <a href="https://github.com/shiaho777/clipshelf/releases"><img src="assets/readme/releases-en.svg" width="218" alt="All releases"></a>
   </p>
-  <p><sub>v1.4.7 &nbsp;·&nbsp; Apple Silicon &nbsp;·&nbsp; macOS 13+</sub></p>
+  <p><sub>v2.0.0 &nbsp;·&nbsp; Apple Silicon &nbsp;·&nbsp; macOS 13+</sub></p>
   <p><a href="#quick-start">Start</a> &nbsp;·&nbsp; <a href="#add-and-organize">Add</a> &nbsp;·&nbsp; <a href="#formatting-and-rules">Rules</a> &nbsp;·&nbsp; <a href="#privacy-and-backups">Backups</a></p>
 </div>
+
+ClipShelf 2.0 adds a floating toolbar and five theme options in **Settings → General**. The screenshots below show the previous layout.
 
 <p align="center">
   <img src="assets/readme/en-history.png" width="384" alt="Light panel showing a pinned meeting time, a message, an app icon, a color and a URL">
@@ -23,7 +25,7 @@
 
 ## Quick start
 
-1. Download [ClipShelf-1.4.7.dmg](https://github.com/shiaho777/clipshelf/releases/download/v1.4.7/ClipShelf-1.4.7.dmg), open it and drag **ClipShelf** into **Applications**. If you're upgrading, quit the previous version first.
+1. Download [ClipShelf-2.0.0.dmg](https://github.com/shiaho777/clipshelf/releases/download/v2.0.0/ClipShelf-2.0.0.dmg), open it and drag **ClipShelf** into **Applications**. If you're upgrading, quit the previous version first.
 2. Launch ClipShelf and look for its icon in the menu bar. Copy a sentence, then copy a URL.
 3. Click the destination field, press <kbd>⇧⌘V</kbd> and type a few words from the sentence.
 4. Click the result or select it with <kbd>↑</kbd> <kbd>↓</kbd> and press <kbd>Return</kbd>. With Auto-Paste authorized, the sentence appears at the cursor. Otherwise, press <kbd>⌘V</kbd> to paste it.
@@ -34,7 +36,7 @@
 
 To always copy without pasting, turn off **Settings → General → Auto-Paste**. For a single copy, right-click and choose **Copy**. <kbd>Option</kbd>-click or press <kbd>⇧Return</kbd> for a plain text copy.
 
-> The v1.4.7 app is ad hoc signed and has not been notarized by Apple. The [release page](https://github.com/shiaho777/clipshelf/releases/tag/v1.4.7) lists the SHA-256 checksum for the DMG.
+> The v2.0.0 app is ad hoc signed and has not been notarized by Apple. The [release page](https://github.com/shiaho777/clipshelf/releases/tag/v2.0.0) lists the SHA-256 checksum for the DMG.
 
 ### Remember the app but not the words?
 
@@ -52,7 +54,7 @@ Choose an app under **Source**, or switch to **Text** or **Image** to narrow the
 
 Save an agenda for your next meeting **without replacing what's on your clipboard**.
 
-1. Click **Add** in the main panel or press <kbd>⌘N</kbd>.
+1. Click **+** in the upper-right corner or press <kbd>⌘N</kbd>. Click **+** again to collapse the editor. Reopen it in the same panel to continue your draft.
 2. Type a note under **Text**, or switch to **Image** to choose, drop or paste an image up to 64 MB.
 3. Click **Add to History** or press <kbd>⌘Return</kbd>. ClipShelf returns to **All** with the new item selected.
 

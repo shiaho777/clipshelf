@@ -9,12 +9,14 @@
     <a href="https://github.com/shiaho777/clipshelf/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/shiaho777/clipshelf/ci.yml?branch=main&amp;label=CI" alt="构建与测试"></a>
   </p>
   <p>
-    <a href="https://github.com/shiaho777/clipshelf/releases/download/v1.4.7/ClipShelf-1.4.7.dmg"><img src="assets/readme/download-zh.svg" width="218" alt="下载 ClipShelf 1.4.7 DMG"></a>
+    <a href="https://github.com/shiaho777/clipshelf/releases/download/v2.0.0/ClipShelf-2.0.0.dmg"><img src="assets/readme/download-zh.svg" width="218" alt="下载 ClipShelf 2.0.0 DMG"></a>
     <a href="https://github.com/shiaho777/clipshelf/releases"><img src="assets/readme/releases-zh.svg" width="218" alt="查看全部版本"></a>
   </p>
-  <p><sub>v1.4.7 &nbsp;·&nbsp; Apple Silicon &nbsp;·&nbsp; macOS 13 及以上</sub></p>
+  <p><sub>v2.0.0 &nbsp;·&nbsp; Apple Silicon &nbsp;·&nbsp; macOS 13 及以上</sub></p>
   <p><a href="#安装与使用">快速上手</a> &nbsp;·&nbsp; <a href="#新增与整理">新增</a> &nbsp;·&nbsp; <a href="#复制格式与规则">格式与规则</a> &nbsp;·&nbsp; <a href="#隐私与备份">备份</a></p>
 </div>
+
+ClipShelf 2.0 新增悬浮工具栏，可在 **设置 → 通用** 中选择五种主题。下方截图展示的是旧版布局。
 
 <p align="center">
   <img src="assets/readme/zh-history.png" width="384" alt="浅色主面板，显示置顶的评审时间、消息、应用图标、色值和网址">
@@ -23,7 +25,7 @@
 
 ## 安装与使用
 
-1. 下载 [ClipShelf-1.4.7.dmg](https://github.com/shiaho777/clipshelf/releases/download/v1.4.7/ClipShelf-1.4.7.dmg)，打开后把 **ClipShelf** 拖到 **应用程序**。如果正在升级，先退出旧版。
+1. 下载 [ClipShelf-2.0.0.dmg](https://github.com/shiaho777/clipshelf/releases/download/v2.0.0/ClipShelf-2.0.0.dmg)，打开后把 **ClipShelf** 拖到 **应用程序**。如果正在升级，先退出旧版。
 2. 打开 ClipShelf，在菜单栏找到它的图标。照常复制一段文字，再复制一个网址。
 3. 点一下目标输入框，按 <kbd>⇧⌘V</kbd> 打开面板，输入刚才那段文字里的几个字。
 4. 点击结果，或用 <kbd>↑</kbd> <kbd>↓</kbd> 选中后按 <kbd>Return</kbd>。已授权自动粘贴时，文字会插入光标位置。未授权时，回到原应用按 <kbd>⌘V</kbd> 粘贴。
@@ -34,7 +36,7 @@
 
 如果只想复制，可以关闭 **设置 → 通用 → 自动粘贴**。临时只复制一次，右键选 **复制**。按住 <kbd>Option</kbd> 点击或按 <kbd>⇧Return</kbd> 可以只复制纯文本。
 
-> v1.4.7 使用本地临时签名，未经 Apple 公证。可在[发布页](https://github.com/shiaho777/clipshelf/releases/tag/v1.4.7)核对安装包的 SHA-256。
+> v2.0.0 使用本地临时签名，未经 Apple 公证。可在[发布页](https://github.com/shiaho777/clipshelf/releases/tag/v2.0.0)核对安装包的 SHA-256。
 
 ### 只记得在哪个应用里复制过？
 
@@ -52,7 +54,7 @@
 
 下次开会要用的议程，可以提前存进历史记录，**当前剪贴板的内容不会被替换**。
 
-1. 在主面板点 **新增** 或按 <kbd>⌘N</kbd>。
+1. 点主面板右上角的 **＋** 或按 <kbd>⌘N</kbd>。再点一次 **＋** 可收起编辑器，在同一面板中重新打开即可继续编辑草稿。
 2. 在 **文字** 中输入多行内容，或切到 **图片**，选择、拖入或粘贴一张不超过 64 MB 的图片。
 3. 点 **添加到历史记录** 或按 <kbd>⌘Return</kbd>。保存后，面板会回到 **全部** 并选中新记录。
 
