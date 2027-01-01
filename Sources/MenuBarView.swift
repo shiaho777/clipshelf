@@ -1,4 +1,5 @@
 import SwiftUI
+import Combine
 import AppKit
 
 private struct DiffPair: Identifiable {
@@ -24,7 +25,7 @@ struct MenuBarView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var navigation: PanelNavigation
     @State private var searchText = ""
-    @State private var focusedIndex: Int?
+    @State private var focus = PanelRowFocus()
     @State private var filterType: FilterType = .all
     @State private var previewItem: ClipboardItem?
     @State private var showClearConfirm = false
@@ -44,15 +45,10 @@ struct MenuBarView: View {
     @State private var diffPair: DiffPair?
     @State private var unlockedItemIDs: Set<UUID> = []
     @State private var cachedAppFilters: [FilterType] = []
-    @FocusState private var isSearchFocused: Bool
     @Namespace private var filterAnimation
     @AppStorage(ShelfTheme.key) private var theme = ShelfTheme.ocean
     @State private var compact = false
     @State private var expanded = ProcessInfo.processInfo.arguments.contains("-ClipShelfRenderPreview")
-    @State private var opened = ProcessInfo.processInfo.arguments.contains("-ClipShelfRenderPreview")
-    @State private var searchPulse = false
-    @State private var keyboardFocus = false
-    @State private var hoveredID: UUID?
     @State private var committedID: UUID?
     @State private var interactionRevision = 0
     private let fitResults: (Int?) -> Void
@@ -61,10 +57,13 @@ struct MenuBarView: View {
 
     init(
         clipboardManager: ClipboardManager,
+        initialWidth: CGFloat = WindowLayout.mainPanelSize.width,
         onAction: @escaping (ClipboardItem, PanelAction) -> Bool = { _, _ in false },
         navigation: PanelNavigation = PanelNavigation(),
         fitResults: @escaping (Int?) -> Void = { _ in }
     ) {
+        _compact = State(initialValue: initialWidth < 396)
+        _cachedAppFilters = State(initialValue: ClipboardPanelSearch.appFilters(from: clipboardManager.items))
         self.navigation = navigation
         self.fitResults = fitResults
         self.clipboardManager = clipboardManager
@@ -79,22 +78,22 @@ struct MenuBarView: View {
         ) { page in
             if reset {
                 interactionRevision += 1
-                keyboardFocus = false
-                hoveredID = RowHoverTracker.shared.itemID
+                focus.keyboard = false
+                focus.hovered = RowHoverTracker.shared.itemID
                 if let first = page.items.first { scrollProxy?.scrollTo(first.id, anchor: .top) }
             }
             fitResults(filterType == .all && searchText.isEmpty ? nil : page.items.count)
             clipboardManager.prefetchThumbnails(for: page.items)
-            if let hovered = hoveredID ?? RowHoverTracker.shared.itemID, !page.items.contains(where: { $0.id == hovered }) {
+            if let hovered = focus.hovered ?? RowHoverTracker.shared.itemID, !page.items.contains(where: { $0.id == hovered }) {
                 RowHoverTracker.shared.set(nil)
-                hoveredID = nil
+                focus.hovered = nil
             }
             if page.items.isEmpty {
-                focusedIndex = nil
-            } else if !searchText.isEmpty && (reset || focusedIndex == nil) {
-                focusedIndex = 0
-            } else if let index = focusedIndex, index >= page.items.count {
-                focusedIndex = page.items.count - 1
+                focus.index = nil
+            } else if !searchText.isEmpty && (reset || focus.index == nil) {
+                focus.index = 0
+            } else if let index = focus.index, index >= page.items.count {
+                focus.index = page.items.count - 1
             }
         }
     }
@@ -108,23 +107,24 @@ struct MenuBarView: View {
         let count = filteredItems.count
         guard count > 0, !search.isReplacing else { return }
         RowHoverTracker.shared.set(nil)
-        if hoveredID != nil { hoveredID = nil }
-        if !keyboardFocus { keyboardFocus = true }
+        focus.hovered = nil
+        focus.keyboard = true
         let newIndex: Int
-        if let current = focusedIndex {
+        if let current = focus.index {
             newIndex = max(0, min(count - 1, current + direction))
         } else {
             newIndex = direction > 0 ? 0 : count - 1
         }
-        if focusedIndex != newIndex { focusedIndex = newIndex }
-        if newIndex < filteredItems.count {
-            scrollProxy?.scrollTo(filteredItems[newIndex].id, anchor: UnitPoint(x: 0.5, y: 0.32))
+        focus.index = newIndex
+        let id = filteredItems[newIndex].id
+        if (NSApp.keyWindow as? FloatingPanel)?.scrollToRow(id, anchor: 0.32) != true {
+            scrollProxy?.scrollTo(id, anchor: UnitPoint(x: 0.5, y: 0.32))
         }
     }
     
     private var actionIndex: Int? {
-        guard let focusedIndex, filteredItems.indices.contains(focusedIndex) else { return nil }
-        return focusedIndex
+        guard let index = focus.index, filteredItems.indices.contains(index) else { return nil }
+        return index
     }
 
     private func confirmFocused(asPlainText: Bool = false) {
@@ -179,13 +179,13 @@ struct MenuBarView: View {
         let all = FilterType.staticCases
         guard let i = all.firstIndex(of: filterType) else {
             withAnimation(reduceMotion ? nil : MochiSpring.standard.animation) { filterType = .all }
-            focusedIndex = nil
+            focus.index = nil
             return
         }
         withAnimation(reduceMotion ? nil : MochiSpring.standard.animation) {
             filterType = all[(i + 1) % all.count]
         }
-        focusedIndex = nil
+        focus.index = nil
     }
 
     private func toggleMultiSelect() {
@@ -236,7 +236,7 @@ struct MenuBarView: View {
     }
 
     @ViewBuilder
-    private func historyRow(_ item: ClipboardItem, state: HistoryRowState) -> some View {
+    private func historyRow(_ item: ClipboardItem, state: HistoryRowState, highlight: PanelRowFocus.Highlight) -> some View {
         let isImageRow = item.type == .image
         let isFileURLRow = item.type == .fileURL
         let imageURL = isImageRow ? clipboardManager.imageFileURL(for: item) : nil
@@ -256,8 +256,8 @@ struct MenuBarView: View {
         ClipboardItemRow(
             item: item,
             imageURL: imageURL,
-            isFocused: state.focused,
-            keyboardFocus: state.keyboard,
+            isFocused: highlight != .none,
+            keyboardFocus: highlight == .keyboard,
             compact: state.compact,
             committed: state.committed,
             onAction: { perform($0, on: item) },
@@ -277,8 +277,8 @@ struct MenuBarView: View {
             isSelected: state.selected,
             onSelect: selectAction,
             onHoverChange: { inside in
-                guard !keyboardFocus, focusedIndex != nil else { return }
-                hoveredID = inside ? item.id : nil
+                guard !focus.keyboard, focus.index != nil else { return }
+                focus.hovered = inside ? item.id : nil
             },
             highlighter: search.page.highlighter,
             isUnlocked: state.unlocked,
@@ -301,15 +301,14 @@ struct MenuBarView: View {
     private func historyList() -> some View {
         LazyVStack(spacing: 8) {
             ForEach(IndexedClipboardItems(items: filteredItems), id: \.element.id) { index, item in
-                let focused = focusedIndex == index && (keyboardFocus || hoveredID == nil)
                 let state = HistoryRowState(
                     revision: search.page.revision, id: item.id, compact: compact,
-                    focused: focused, keyboard: focused && keyboardFocus, committed: committedID == item.id,
+                    index: index, committed: committedID == item.id,
                     multiple: isMultiSelectMode, selected: selectedItemIDs.contains(item.id),
                     unlocked: unlockedItemIDs.contains(item.id), reduced: reduceMotion
                 )
-                HistoryRowSlot(state: state) {
-                    historyRow(item, state: state)
+                HistoryRowSlot(state: state, focus: focus) { highlight in
+                    historyRow(item, state: state, highlight: highlight)
                 }
                 .equatable()
                 .modifier(MochiRowEntrance(index: index, expanded: expanded, reduced: reduceMotion))
@@ -480,10 +479,7 @@ struct MenuBarView: View {
             }
         }
         .onGeometryChange(for: Bool.self) { $0.size.width < 396 } action: { compact = $0 }
-        .modifier(ShelfSurface(radius: (compact ? 26 : 34) + (opened || reduceMotion ? 0 : 42)))
-        .onAppear {
-            withAnimation(reduceMotion ? nil : MochiSpring.standard.animation) { opened = true }
-        }
+        .modifier(ShelfSurface(radius: ShelfMotion.cornerRadius(compact: compact)))
         .onChange(of: navigation.showsSettings) { show in
             if show { fitResults(nil) }
         }
@@ -564,16 +560,9 @@ struct MenuBarView: View {
     private var historyContent: some View {
         VStack(spacing: 0) {
             toolbar
-            SearchField(text: $searchText, reduceMotion: reduceMotion, focus: $isSearchFocused)
+            PanelSearchField(text: $searchText, reduceMotion: reduceMotion, theme: theme)
+                .frame(height: SearchField.Size.regular.height)
                 .padding(.horizontal, compact ? 12 : 19)
-                .scaleEffect(searchPulse && !reduceMotion ? 1.026 : 1)
-                .animation(reduceMotion ? nil : MochiSpring.fast.animation, value: searchPulse)
-                .task(id: searchText) {
-                    guard !searchText.isEmpty && !reduceMotion else { searchPulse = false; return }
-                    searchPulse = true
-                    do { try await Task.sleep(for: .milliseconds(60)) } catch { return }
-                    searchPulse = false
-                }
             filters
             NoticeBanner()
 
@@ -659,37 +648,34 @@ struct MenuBarView: View {
         }
         .frame(minWidth: 300, maxWidth: .infinity)
         .onAppear {
-            hoveredID = nil
+            focus.hovered = nil
             committedID = nil
             expanded = true
             searchText = ""
-            focusedIndex = nil
+            focus.index = nil
             filterType = .all
             if !BiometricAuthService.shared.isSessionUnlocked {
                 unlockedItemIDs = []
             }
-            cachedAppFilters = ClipboardPanelSearch.appFilters(from: clipboardManager.items)
             if lastRevision != nil || search.page.totalCount != clipboardManager.items.count {
+                cachedAppFilters = ClipboardPanelSearch.appFilters(from: clipboardManager.items)
                 updateFilteredItems(reset: true)
-            }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-                isSearchFocused = true
             }
         }
         .onDisappear {
-            keyboardFocus = false
+            focus.keyboard = false
             expanded = false
             search.dismiss()
             clipboardManager.cancelThumbnailPrefetch()
         }
         .onChange(of: searchText) { _ in
             guard addedItemID == nil || !searchText.isEmpty else { return }
-            focusedIndex = nil
+            focus.index = nil
             updateFilteredItems(reset: true, debounce: true)
         }
         .onChange(of: filterType) { _ in
             guard addedItemID == nil || filterType != .all else { return }
-            focusedIndex = nil
+            focus.index = nil
             updateFilteredItems(reset: true)
         }
         .task(id: clipboardManager.historyRevision) {
@@ -729,9 +715,9 @@ struct MenuBarView: View {
             guard let id = addedItemID else { return }
             defer { if addedItemID == id { addedItemID = nil } }
             fitResults(nil)
-            keyboardFocus = true
+            focus.keyboard = true
             let index = search.reveal(id, in: clipboardManager.items)
-            focusedIndex = index
+            focus.index = index
             await Task.yield()
             guard !Task.isCancelled, let index, filteredItems.indices.contains(index), filteredItems[index].id == id else { return }
             scrollProxy?.scrollTo(id, anchor: .top)
@@ -748,12 +734,27 @@ struct MenuBarView: View {
     }
 }
 
+final class PanelRowFocus {
+    enum Highlight: Equatable {
+        case none, search, keyboard
+    }
+
+    var index: Int? { didSet { if index != oldValue { changed.send() } } }
+    var keyboard = false { didSet { if keyboard != oldValue { changed.send() } } }
+    var hovered: UUID? { didSet { if (hovered == nil) != (oldValue == nil) { changed.send() } } }
+    let changed = PassthroughSubject<Void, Never>()
+
+    func highlight(at row: Int) -> Highlight {
+        guard row == index else { return .none }
+        return keyboard ? .keyboard : hovered == nil ? .search : .none
+    }
+}
+
 struct HistoryRowState: Equatable {
     let revision: UUID
     let id: UUID
     let compact: Bool
-    let focused: Bool
-    let keyboard: Bool
+    let index: Int
     let committed: Bool
     let multiple: Bool
     let selected: Bool
@@ -763,12 +764,19 @@ struct HistoryRowState: Equatable {
 
 private struct HistoryRowSlot<Content: View>: View, Equatable {
     let state: HistoryRowState
+    let focus: PanelRowFocus
+    @State private var highlight = PanelRowFocus.Highlight.none
 
-    static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.state == rhs.state
+    private func syncHighlight() {
+        let next = focus.highlight(at: state.index)
+        if next != highlight { highlight = next }
     }
 
-    @ViewBuilder var content: () -> Content
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.state == rhs.state && lhs.focus === rhs.focus
+    }
+
+    @ViewBuilder var content: (PanelRowFocus.Highlight) -> Content
     private final class Measurement {
         var height: CGFloat = 0
     }
@@ -781,11 +789,13 @@ private struct HistoryRowSlot<Content: View>: View, Equatable {
             if offscreen && measurement.height > 0 {
                 Color.clear.frame(height: measurement.height)
             } else {
-                content()
+                content(highlight)
+                    .onReceive(focus.changed) { syncHighlight() }
+                    .onChange(of: state.index) { _ in syncHighlight() }
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { measurement.height = $0 }
             }
         }
-        .onAppear { offscreen = false }
+        .onAppear { syncHighlight(); offscreen = false }
         .onDisappear { offscreen = true }
     }
 }

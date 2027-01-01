@@ -38,8 +38,8 @@ class ImageCache {
         itemCache.totalCostLimit = scaled(2 * 1024 * 1024)
         sharedFileCache.countLimit = 8
         sharedFileCache.totalCostLimit = scaled(4 * 1024 * 1024)
-        thumbnailCache.countLimit = 48
-        thumbnailCache.totalCostLimit = scaled(2 * 1024 * 1024)
+        thumbnailCache.countLimit = 16
+        thumbnailCache.totalCostLimit = scaled(1024 * 1024)
         thumbnailDataCache.countLimit = 64
         thumbnailDataCache.totalCostLimit = scaled(2 * 1024 * 1024)
         sharedDataCache.countLimit = 8
@@ -63,6 +63,7 @@ class ImageCache {
         lock.withLock {
             thumbnailGeneration &+= 1
             thumbnailSizes.removeAll()
+            thumbnailLoads.removeAll()
             thumbnailCache.removeAllObjects()
             thumbnailDataCache.removeAllObjects()
         }
@@ -110,24 +111,33 @@ class ImageCache {
 
     func thumbnail(for fileName: String, maxPixelSize: Int, dataLoader: () -> Data?) -> NSImage? {
         let cacheKey = "\(fileName)#thumb#\(maxPixelSize)" as NSString
+        let generation = lock.withLock { thumbnailGeneration }
         if let cached = thumbnailCache.object(forKey: cacheKey) {
             return cached
         }
         guard let data = dataLoader(), let cgImage = decodedThumbnail(data, maxPixelSize: maxPixelSize) else { return nil }
         let image = NSImage(cgImage: cgImage, size: NSSize(width: cgImage.width, height: cgImage.height))
         lock.withLock {
+            guard generation == thumbnailGeneration else { return }
             thumbnailSizes.insert(maxPixelSize)
             thumbnailCache.setObject(image, forKey: cacheKey, cost: cgImage.bytesPerRow * cgImage.height)
         }
         return image
     }
 
-    func thumbnailData(for fileName: String, maxPixelSize: Int, dataLoader: () -> Data?) -> Data? {
+    static let panelThumbnailSize = 160
+
+    func loadPanelThumbnail(for fileName: String, dataLoader: () -> Data?) -> Data? {
+        thumbnailData(for: fileName, maxPixelSize: Self.panelThumbnailSize, retainData: false, dataLoader: dataLoader)
+    }
+
+    func thumbnailData(for fileName: String, maxPixelSize: Int, retainData: Bool = true, dataLoader: () -> Data?) -> Data? {
         let key = "\(fileName)#thumb#\(maxPixelSize)"
         let cacheKey = key as NSString
         if let cached = thumbnailDataCache.object(forKey: cacheKey) {
             return Data(referencing: cached)
         }
+        if !retainData, thumbnailCache.object(forKey: cacheKey) != nil { return nil }
         let (load, owner, generation) = lock.withLock {
             if let pending = thumbnailLoads[key] { return (pending, false, thumbnailGeneration) }
             let load = ThumbnailLoad()
@@ -136,12 +146,15 @@ class ImageCache {
         }
         guard owner else {
             load.done.wait()
+            guard !Task.isCancelled else { return nil }
             return load.data ?? makeThumbnailData(maxPixelSize: maxPixelSize, dataLoader: dataLoader)?.data
         }
         defer {
-            lock.withLock { thumbnailLoads[key] = nil }
+            lock.withLock { if thumbnailLoads[key] === load { thumbnailLoads[key] = nil } }
             load.done.leave()
         }
+        guard !Task.isCancelled else { return nil }
+        if !retainData, thumbnailCache.object(forKey: cacheKey) != nil { return nil }
         if let cached = thumbnailDataCache.object(forKey: cacheKey) {
             load.data = Data(referencing: cached)
             return load.data
@@ -165,7 +178,7 @@ class ImageCache {
         let shouldSave = lock.withLock {
             guard thumbnailGeneration == generation else { return false }
             thumbnailSizes.insert(maxPixelSize)
-            thumbnailDataCache.setObject(result as NSData, forKey: cacheKey, cost: result.count)
+            if retainData { thumbnailDataCache.setObject(result as NSData, forKey: cacheKey, cost: result.count) }
             thumbnailCache.setObject(image, forKey: cacheKey, cost: bitmap.bytesPerRow * bitmap.height)
             return shouldPersist
         }
@@ -199,10 +212,8 @@ class ImageCache {
         if let cached = thumbnailCache.object(forKey: cacheKey) {
             return cached
         }
-        guard let data = thumbnailDataCache.object(forKey: cacheKey),
-              let image = NSImage(data: Data(referencing: data)) else { return nil }
-        cacheImage(image, bytes: data.length, key: cacheKey, in: thumbnailCache)
-        return image
+        guard let data = thumbnailDataCache.object(forKey: cacheKey) else { return nil }
+        return thumbnail(for: fileName, maxPixelSize: maxPixelSize) { Data(referencing: data) }
     }
     
     private func loadThumbnailDataFromDisk(fileName: String, maxPixelSize: Int) -> Data? {
@@ -258,6 +269,7 @@ class ImageCache {
         sharedDataCache.removeObject(forKey: key)
         lock.withLock {
             thumbnailGeneration &+= 1
+            thumbnailLoads = thumbnailLoads.filter { !$0.key.hasPrefix(fileName + "#thumb#") }
             for size in thumbnailSizes {
                 let key = "\(fileName)#thumb#\(size)" as NSString
                 thumbnailCache.removeObject(forKey: key)

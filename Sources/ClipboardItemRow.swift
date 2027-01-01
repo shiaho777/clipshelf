@@ -199,7 +199,7 @@ struct ClipboardItemRow: View {
         guard item.type == .image else { return nil }
         let fileName = imageURL?.lastPathComponent ?? item.imageFileName
         guard let fileName else { return nil }
-        return ImageCache.shared.cachedThumbnail(for: fileName, maxPixelSize: 160)
+        return ImageCache.shared.cachedThumbnail(for: fileName, maxPixelSize: ImageCache.panelThumbnailSize)
     }
 
     private var metaLine: some View {
@@ -261,7 +261,7 @@ struct ClipboardItemRow: View {
                 }
             } else if item.type == .image {
                 HStack(spacing: 14) {
-                    if let nsImage = cachedRowThumbnail ?? loadedImage ?? image {
+                    if let nsImage = loadedImage ?? cachedRowThumbnail ?? image {
                         Image(nsImage: nsImage)
                             .resizable()
                             .aspectRatio(contentMode: .fill)
@@ -454,23 +454,80 @@ struct ClipboardItemRow: View {
                 onAction(.click(NSApp.currentEvent))
             }
         }
-        .contextMenu {
-            if item.isSensitive && !isUnlocked {
-                Button {
-                    Task { @MainActor in
-                        do {
-                            try await BiometricAuthService.shared.authenticateForSession(
-                                reason: lang.l("biometric.unlockSensitive")
-                            )
-                            onUnlock?()
-                        } catch {
-                            UserNotifier.shared.show(LanguageManager.shared.l("biometric.failed"), kind: .warning)
-                        }
-                    }
-                } label: {
-                    Label(lang.l("biometric.unlockSensitive"), systemImage: "lock.open")
+        .contextMenu { RowMenu { contextActions(detection: detection) } }
+        .onDrag {
+            (NSApp.keyWindow as? FloatingPanel)?.endPress()
+            ClipboardDragSession.begin(id: item.id)
+            return drag.makeProvider()
+        } preview: {
+            dragPreview(locked: locked, preview: visiblePreview)
+        }
+        .onDrop(of: [.text, .plainText, .utf8PlainText, .image, .fileURL, .data], isTargeted: $isDropTargeted) { providers in
+            drag.handleDrop(providers)
+        }
+        .onDisappear {
+            pressing = false
+            loadedImage = nil
+            if RowHoverTracker.shared.itemID == item.id { RowHoverTracker.shared.set(nil) }
+        }
+        .task(id: item.id) {
+            guard !Task.isCancelled else { return }
+            if item.hasDeferredRichText {
+                if !isFocused {
+                    do { try await Task.sleep(for: .milliseconds(40)) } catch { return }
                 }
-            } else {
+                let task = Task.detached(priority: .utility) { [item] in item.prefetchRichText() }
+                await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
+                return
+            }
+            guard item.type == .image, loadedImage == nil, image == nil else { return }
+            if let cachedRowThumbnail {
+                loadedImage = cachedRowThumbnail
+                return
+            }
+            guard let fileName = imageURL?.lastPathComponent ?? item.imageFileName else { return }
+            let task = Task.detached(priority: .utility) { [imageURL] () -> Data? in
+                guard !Task.isCancelled else { return nil }
+                return autoreleasepool {
+                    ImageCache.shared.loadPanelThumbnail(for: fileName) {
+                        guard !Task.isCancelled else { return nil }
+                        let url = imageURL ?? AppStoragePaths.defaultStorageDirectory()
+                            .appendingPathComponent("images", isDirectory: true)
+                            .appendingPathComponent(fileName)
+                        return try? Data(contentsOf: url, options: [.mappedIfSafe])
+                    }
+                }
+            }
+            let thumbnail = await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
+            guard !Task.isCancelled else { return }
+            loadedImage = cachedRowThumbnail ?? thumbnail.flatMap(NSImage.init(data:))
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(locked ? lang.l("item.sensitive.title") : accessibilityDescription(preview: visiblePreview))
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityHint(item.isPinned ? lang.l("action.unpin") : lang.l("action.pin"))
+        .accessibilityIdentifier("clipboardItem-\(item.id.uuidString)")
+    }
+
+
+    @ViewBuilder
+    private func contextActions(detection: ContentDetectionResult) -> some View {
+        if item.isSensitive && !isUnlocked {
+            Button {
+                Task { @MainActor in
+                    do {
+                        try await BiometricAuthService.shared.authenticateForSession(
+                            reason: lang.l("biometric.unlockSensitive")
+                        )
+                        onUnlock?()
+                    } catch {
+                        UserNotifier.shared.show(LanguageManager.shared.l("biometric.failed"), kind: .warning)
+                    }
+                }
+            } label: {
+                Label(lang.l("biometric.unlockSensitive"), systemImage: "lock.open")
+            }
+        } else {
             Button { onAction(.copy) } label: {
                 Label(lang.l("action.copy"), systemImage: "doc.on.doc")
             }
@@ -530,61 +587,8 @@ struct ClipboardItemRow: View {
             Button(role: .destructive) { onDelete() } label: {
                 Label(lang.l("action.delete"), systemImage: "trash")
             }
-            }
         }
-        .onDrag {
-            (NSApp.keyWindow as? FloatingPanel)?.endPress()
-            ClipboardDragSession.begin(id: item.id)
-            return drag.makeProvider()
-        } preview: {
-            dragPreview(locked: locked, preview: visiblePreview)
-        }
-        .onDrop(of: [.text, .plainText, .utf8PlainText, .image, .fileURL, .data], isTargeted: $isDropTargeted) { providers in
-            drag.handleDrop(providers)
-        }
-        .onDisappear {
-            pressing = false
-            loadedImage = nil
-            if RowHoverTracker.shared.itemID == item.id { RowHoverTracker.shared.set(nil) }
-        }
-        .task(id: item.id) {
-            guard !Task.isCancelled else { return }
-            if item.hasDeferredRichText {
-                if !isFocused {
-                    do { try await Task.sleep(for: .milliseconds(40)) } catch { return }
-                }
-                let task = Task.detached(priority: .utility) { [item] in item.prefetchRichText() }
-                await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
-                return
-            }
-            guard item.type == .image, loadedImage == nil, image == nil else { return }
-            if let cachedRowThumbnail {
-                loadedImage = cachedRowThumbnail
-                return
-            }
-            guard let fileName = imageURL?.lastPathComponent ?? item.imageFileName else { return }
-            let task = Task.detached(priority: .utility) { () -> Data? in
-                guard !Task.isCancelled else { return nil }
-                return autoreleasepool {
-                    ImageCache.shared.thumbnailData(for: fileName, maxPixelSize: 160) {
-                        guard !Task.isCancelled else { return nil }
-                        return try? Data(contentsOf: AppStoragePaths.defaultStorageDirectory()
-                            .appendingPathComponent("images", isDirectory: true)
-                            .appendingPathComponent(fileName), options: [.mappedIfSafe])
-                    }
-                }
-            }
-            let imageData = await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
-            guard !Task.isCancelled else { return }
-            loadedImage = cachedRowThumbnail ?? imageData.flatMap(NSImage.init(data:))
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(locked ? lang.l("item.sensitive.title") : accessibilityDescription(preview: visiblePreview))
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
-        .accessibilityHint(item.isPinned ? lang.l("action.unpin") : lang.l("action.pin"))
-        .accessibilityIdentifier("clipboardItem-\(item.id.uuidString)")
     }
-
 
     private var drag: ClipboardItemDrag {
         ClipboardItemDrag(
@@ -687,6 +691,12 @@ struct ClipboardItemRow: View {
         }
         .buttonStyle(ShelfButtonStyle())
     }
+}
+
+private struct RowMenu<Actions: View>: View {
+    @ViewBuilder var actions: () -> Actions
+
+    var body: some View { actions() }
 }
 
 private struct LongTextGlyph: View {

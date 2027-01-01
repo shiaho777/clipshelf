@@ -101,7 +101,7 @@ struct ContentDetector {
 
         if isLikelyJSON(text) { return false }
 
-        let lower = text.lowercased()
+        let lower = text.lowercased() as NSString
 
         let strong = [
             "func ", "def ", "export ", "const ",
@@ -114,11 +114,16 @@ struct ContentDetector {
             "lambda ", "yield ", "try:", "except:",
             "let mut ", "impl ", "#pragma"
         ]
-        if strong.contains(where: { lower.contains($0) }) { return true }
+        if strong.contains(where: { lower.range(of: $0, options: .literal).location != NSNotFound }) { return true }
 
         let weak = ["->", "=>", "//", "/*", "*/", "};", ":: "]
-        let weakCount = weak.filter { text.contains($0) }.count
-        return weakCount >= 3
+        let original = text as NSString
+        var matches = 0
+        for token in weak where original.range(of: token, options: .literal).location != NSNotFound {
+            matches += 1
+            if matches == 3 { return true }
+        }
+        return false
     }
 
     static func isLikelyJSON(_ text: String) -> Bool {

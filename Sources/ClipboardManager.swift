@@ -439,7 +439,7 @@ class ClipboardManager: ObservableObject {
         thumbnailPrefetch = nil
     }
 
-    func prefetchThumbnails(for items: [ClipboardItem], limit: Int = 12) {
+    func prefetchThumbnails(for items: [ClipboardItem], limit: Int = 6) {
         cancelThumbnailPrefetch()
         let pairs: [(fileName: String, url: URL)] = items.prefix(limit).compactMap { item in
             guard item.type == .image,
@@ -452,7 +452,7 @@ class ClipboardManager: ObservableObject {
             for (fileName, url) in pairs {
                 guard !Task.isCancelled else { return }
                 autoreleasepool {
-                    _ = ImageCache.shared.thumbnailData(for: fileName, maxPixelSize: 160) {
+                    _ = ImageCache.shared.loadPanelThumbnail(for: fileName) {
                         try? Data(contentsOf: url, options: [.mappedIfSafe])
                     }
                 }

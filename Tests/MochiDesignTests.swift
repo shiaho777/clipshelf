@@ -63,6 +63,58 @@ final class MochiDesignTests: XCTestCase {
         XCTAssertEqual(panel.pressTargets.count, 1)
     }
 
+    func testFocusTracksSearchHoverKeyboardAndClearing() {
+        let focus = PanelRowFocus()
+        focus.index = 2
+        XCTAssertEqual(focus.highlight(at: 2), .search)
+        XCTAssertEqual(focus.highlight(at: 1), .none)
+        focus.hovered = UUID()
+        XCTAssertEqual(focus.highlight(at: 2), .none)
+        focus.keyboard = true
+        XCTAssertEqual(focus.highlight(at: 2), .keyboard)
+        focus.index = 3
+        XCTAssertEqual(focus.highlight(at: 2), .none)
+        XCTAssertEqual(focus.highlight(at: 3), .keyboard)
+        focus.index = nil
+        XCTAssertEqual(focus.highlight(at: 3), .none)
+    }
+
+    @MainActor
+    func testMountedRowScrollAndPanelTeardown() {
+        final class Document: NSView {
+            override var isFlipped: Bool { true }
+        }
+
+        let panel = FloatingPanel(contentRect: NSRect(x: 0, y: 0, width: 376, height: 400), styleMask: [.borderless], backing: .buffered, defer: false)
+        panel.isReleasedWhenClosed = false
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 352, height: 220))
+        let document = Document(frame: NSRect(x: 0, y: 0, width: 352, height: 900))
+        let row = MochiPressView(frame: NSRect(x: 0, y: 282, width: 352, height: 76))
+        let id = UUID()
+        row.itemID = id
+        row.update = { _, _ in }
+        document.addSubview(row)
+        scroll.documentView = document
+        panel.contentView?.addSubview(scroll)
+        let shortcuts = KeyboardHandlerView(frame: .zero)
+        shortcuts.onArrowPressed = { _ in }
+        panel.contentView?.addSubview(shortcuts)
+        XCTAssertTrue(panel.shortcuts === shortcuts)
+        XCTAssertFalse(panel.scrollToRow(UUID(), anchor: 0.32))
+        XCTAssertTrue(panel.scrollToRow(id, anchor: 0.32))
+        let expected = row.frame.minY - (scroll.contentView.bounds.height - row.frame.height) * 0.32
+        XCTAssertEqual(scroll.contentView.bounds.minY, expected, accuracy: 0.5)
+        row.setFrameOrigin(.zero)
+        XCTAssertTrue(panel.scrollToRow(id, anchor: 0.32))
+        XCTAssertEqual(scroll.contentView.bounds.minY, 0, accuracy: 0.5)
+        panel.disposeClipboardPanel()
+        XCTAssertNil(row.update)
+        XCTAssertNil(shortcuts.onArrowPressed)
+        XCTAssertNil(panel.shortcuts)
+        XCTAssertEqual(panel.pressTargets.count, 0)
+        XCTAssertNil(panel.contentView)
+    }
+
     func testShortSearchRespectsManualHeight() {
         for count in [nil, 0, 1, 2, 3, 525] {
             let value = ShelfMotion.resultHeight(count, preferred: 620, minimum: 400, compact: false)
