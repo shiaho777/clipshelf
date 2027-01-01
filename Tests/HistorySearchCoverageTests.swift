@@ -16,6 +16,26 @@ final class HistorySearchCoverageTests: XCTestCase {
         )
     }
 
+    func testPanelBacksOffForBroadOrExpensiveQueries() {
+        XCTAssertEqual(ClipboardPanelSearch.delay(for: "海边", count: 1000, previous: .zero), .milliseconds(60))
+        XCTAssertEqual(ClipboardPanelSearch.delay(for: "海", count: 1000, previous: .zero), .milliseconds(150))
+        XCTAssertEqual(ClipboardPanelSearch.delay(for: "海边", count: 2001, previous: .zero), .milliseconds(150))
+        XCTAssertEqual(ClipboardPanelSearch.delay(for: "海边", count: 10, previous: .milliseconds(80)), .milliseconds(150))
+    }
+
+    @MainActor
+    func testRowRevisionChangesWhenTextChangesWithoutChangingID() {
+        var row = ClipboardItem(content: "before")
+        let model = ClipboardPanelSearch(initialItems: [row])
+        let previous = model.page.revision
+        row.content = "after"
+        model.update(snapshot: snapshot(items: [row], store: InMemoryClipboardHistoryStore()),
+                     text: "", filter: .all) { page in
+            XCTAssertNotEqual(page.revision, previous)
+            XCTAssertEqual(page.items.first?.content, "after")
+        }
+    }
+
     func testSourceFilterUsesBundleIdentityEvenIfApplicationNamesChange() throws {
         XCTAssertNil(FilterType.currentApp(bundleID: nil, name: "App"))
         XCTAssertNil(FilterType.currentApp(bundleID: "", name: "App"))

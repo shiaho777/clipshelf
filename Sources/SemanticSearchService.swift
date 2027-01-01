@@ -45,6 +45,11 @@ final class SemanticSearchService {
         return ClipboardEmbeddingPolicy.embedding(for: text, encode: encodeSegment)
     }
 
+    func computeEmbedding(for text: String, reusing segments: inout ClipboardEmbeddingPolicy.Segments) -> [Float32]? {
+        guard dimension > 0 else { return nil }
+        return segments.embedding(for: text, encode: encodeSegment)
+    }
+
     private func encodeSegment(_ text: String) -> [Float32]? {
         modelLock.lock()
         defer { modelLock.unlock() }

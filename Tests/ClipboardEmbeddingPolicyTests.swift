@@ -10,6 +10,36 @@ final class ClipboardEmbeddingPolicyTests: XCTestCase {
         XCTAssertFalse(ClipboardEmbeddingPolicy.isEligible(ClipboardItem(content: "secret", type: .text, isSensitive: true)))
     }
 
+    func testRepeatedSegmentsReuseExactBytesWithOriginalWeights() {
+        var segments = ClipboardEmbeddingPolicy.Segments()
+        var calls = 0
+        let block = String(repeating: "a", count: ClipboardEmbeddingPolicy.scalarLimit)
+        let text = block + block + "尾"
+        let encode: (String) -> [Float32]? = { part in
+            calls += 1
+            return part == block ? [1, 0] : [0, 1]
+        }
+        let first = segments.embedding(for: text, encode: encode)
+        XCTAssertEqual(calls, 2)
+        XCTAssertEqual(segments.embedding(for: text, encode: encode), first)
+        XCTAssertEqual(calls, 2)
+        XCTAssertEqual(first, ClipboardEmbeddingPolicy.embedding(for: text, encode: encode))
+        XCTAssertEqual(calls, 5)
+    }
+
+    func testSegmentCacheIsBoundedAndRetriesUnavailableSegments() {
+        var segments = ClipboardEmbeddingPolicy.Segments()
+        let block = String(repeating: "x", count: 255)
+        let text = (0..<80).map { block + String(UnicodeScalar(0x4e00 + $0)!) }.joined()
+        XCTAssertNil(segments.embedding(for: text) { _ in nil })
+        XCTAssertEqual(segments.count, 0)
+        XCTAssertEqual(segments.embedding(for: text) { _ in [3] }, [3])
+        XCTAssertEqual(segments.count, 64)
+        var calls = 0
+        _ = segments.embedding(for: text) { _ in calls += 1; return [3] }
+        XCTAssertGreaterThan(calls, 0)
+    }
+
     func testSmallDocumentIsEncodedInOnePiece() {
         let text = String(repeating: "汉", count: ClipboardEmbeddingPolicy.scalarLimit)
         var calls = 0

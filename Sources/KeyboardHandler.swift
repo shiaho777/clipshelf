@@ -38,6 +38,16 @@ class KeyboardHandlerView: NSView {
     var onSpacePressed: (() -> Void)?
     var onEditPressed: (() -> Void)?
 
+    func detach() {
+        NotificationCenter.default.removeObserver(self, name: NSWindow.didBecomeKeyNotification, object: nil)
+        onArrowPressed = nil
+        onEnterPressed = nil
+        onEscPressed = nil
+        onTabPressed = nil
+        onSpacePressed = nil
+        onEditPressed = nil
+    }
+
     override var acceptsFirstResponder: Bool { true }
 
     override func viewDidMoveToWindow() {

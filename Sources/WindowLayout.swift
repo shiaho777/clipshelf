@@ -740,6 +740,7 @@ struct SearchField: View {
     var size: Size = .regular
     var reduceMotion: Bool = false
     var focus: FocusState<Bool>.Binding?
+    var scalesOnFocus = true
     @State private var isHovered = false
 
     @FocusState private var localFocus: Bool
@@ -780,7 +781,7 @@ struct SearchField: View {
                 .strokeBorder(Color.accentColor.opacity(isHovered ? 0.35 : 0), lineWidth: 1)
                 .allowsHitTesting(false)
         }
-        .scaleEffect(reduceMotion || systemReduceMotion || isFocused ? 1 : 0.985)
+        .scaleEffect(!scalesOnFocus || reduceMotion || systemReduceMotion || isFocused ? 1 : 0.985)
         .contentShape(Rectangle())
         .onTapGesture { (focus ?? $localFocus).wrappedValue = true }
         .padding(.horizontal, size == .regular ? 0 : DesignSystem.Spacing.md)

@@ -17,6 +17,12 @@ final class ContentDetectorTests: XCTestCase {
         XCTAssertTrue(ContentDetector.looksLikeCode("func main() {\r\n" + String(repeating: "  \n", count: 10000) + "}"))
     }
 
+    func testCodeDetectionCountsDistinctTokensInMixedLanguageText() {
+        XCTAssertTrue(ContentDetector.looksLikeCode("项目\nPUBLIC FUNC Run() {}"))
+        XCTAssertTrue(ContentDetector.looksLikeCode("输入 -> 输出\na => b };"))
+        XCTAssertFalse(ContentDetector.looksLikeCode("输入 -> 输出\na -> b -> c"))
+    }
+
     func testLooksLikeCodeRejectsPlainText() {
         XCTAssertFalse(ContentDetector.looksLikeCode("hello world"))
     }

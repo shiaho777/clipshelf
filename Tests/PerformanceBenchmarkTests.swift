@@ -369,6 +369,53 @@ final class PerformanceBenchmarkTests: XCTestCase {
         XCTAssertNotNil(cache.cachedThumbnail(for: "other", maxPixelSize: 80))
     }
 
+    func testPanelThumbnailsReuseDecodedImageAndReleaseItOnDismissal() {
+        let cache = ImageCache()
+        let png = makePNGData(width: 512, height: 512)
+        weak var weakImage: NSImage?
+        autoreleasepool {
+            XCTAssertNotNil(cache.loadPanelThumbnail(for: "panel") { png })
+            weakImage = cache.cachedThumbnail(for: "panel", maxPixelSize: ImageCache.panelThumbnailSize)
+            XCTAssertEqual(weakImage?.size.width, 160)
+            _ = cache.loadPanelThumbnail(for: "panel") {
+                XCTFail("Decoded thumbnail should be reused")
+                return nil
+            }
+            XCTAssertTrue(weakImage === cache.cachedThumbnail(for: "panel", maxPixelSize: ImageCache.panelThumbnailSize))
+            cache.clearAll()
+        }
+        XCTAssertNil(weakImage)
+        XCTAssertNil(cache.cachedThumbnail(for: "panel", maxPixelSize: ImageCache.panelThumbnailSize))
+        XCTAssertNotNil(cache.thumbnail(for: "direct", maxPixelSize: 80) {
+            cache.clearAll()
+            return png
+        })
+        XCTAssertNil(cache.cachedThumbnail(for: "direct", maxPixelSize: 80))
+    }
+
+    func testReopeningDoesNotWaitForAnOldThumbnailRequest() {
+        let cache = ImageCache()
+        let old = makePNGData(width: 160, height: 80)
+        let current = makePNGData(width: 80, height: 160)
+        let started = DispatchSemaphore(value: 0)
+        let resume = DispatchSemaphore(value: 0)
+        let finished = expectation(description: "Previous generation completed")
+        DispatchQueue.global().async {
+            _ = cache.loadPanelThumbnail(for: "same") {
+                started.signal()
+                _ = resume.wait(timeout: .now() + 3)
+                return old
+            }
+            finished.fulfill()
+        }
+        XCTAssertEqual(started.wait(timeout: .now() + 2), .success)
+        cache.clearAll()
+        XCTAssertNotNil(cache.loadPanelThumbnail(for: "same") { current })
+        resume.signal()
+        wait(for: [finished], timeout: 3)
+        XCTAssertEqual(cache.cachedThumbnail(for: "same", maxPixelSize: ImageCache.panelThumbnailSize)?.size, NSSize(width: 80, height: 160))
+    }
+
     func testPanelDismissalDuringImageLoadDoesNotRepopulateCache() {
         let cache = ImageCache()
         let png = makePNGData(width: 512, height: 512)

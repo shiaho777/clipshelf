@@ -134,6 +134,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let hostingView = NSHostingView(
             rootView: MenuBarView(
                 clipboardManager: clipboardManager,
+                initialWidth: savedSize.width,
                 onAction: { [weak self] item, action in
                     self?.copyFromPanel(item, action: action) ?? false
                 },

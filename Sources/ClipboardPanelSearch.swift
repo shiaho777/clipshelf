@@ -90,6 +90,14 @@ final class ClipboardPanelSearch: ObservableObject {
     @Published private(set) var isReplacing = false
     private var pending: Task<Void, Never>?
     private var visibleCount = renderPageSize
+    private var lastSearchTime: Duration = .zero
+
+    nonisolated static func delay(for query: String, count: Int, previous: Duration) -> Duration {
+        guard count <= 2_000, previous < .milliseconds(80), query.prefix(2).count == 2 else {
+            return .milliseconds(150)
+        }
+        return .milliseconds(60)
+    }
 
     init(initialItems: [ClipboardItem] = []) {
         page = Self.recentPage(initialItems, limit: Self.renderPageSize)
@@ -117,35 +125,42 @@ final class ClipboardPanelSearch: ObservableObject {
     func cancel() {
         pending?.cancel()
         pending = nil
-        isSearching = false
-        isReplacing = false
+        if isSearching { isSearching = false }
+        if isReplacing { isReplacing = false }
     }
 
     func update(
         snapshot: ClipboardSearchService.Snapshot, text: String, filter: FilterType,
         reset: Bool = false, loadMore: Bool = false, debounce: Bool = false,
-        onUpdate: @escaping (Page) -> Void
+        storedCount: Int? = nil, onUpdate: @escaping (Page) -> Void
     ) {
-        cancel()
+        pending?.cancel()
+        pending = nil
         if reset { visibleCount = Self.renderPageSize }
         if loadMore { visibleCount += Self.renderPageSize }
         let query = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let count = visibleCount
         if query.isEmpty && filter == .all {
+            if isSearching { isSearching = false }
+            if isReplacing { isReplacing = false }
             page = Self.computePage(snapshot: snapshot, query: query, filter: filter, visibleCount: count)
             onUpdate(page)
             return
         }
-        let deadline = ContinuousClock.now + .milliseconds(150)
-        isSearching = true
-        isReplacing = reset && !page.items.isEmpty
+        let delay = Self.delay(for: query, count: max(snapshot.items.count, storedCount ?? Int.max), previous: lastSearchTime)
+        let deadline = ContinuousClock.now + delay
+        if !isSearching { isSearching = true }
+        let replacing = reset && !page.items.isEmpty
+        if isReplacing != replacing { isReplacing = replacing }
         pending = Task { [weak self] in
             if debounce { try? await Task.sleep(until: deadline, clock: .continuous) }
             guard !Task.isCancelled else { return }
+            let start = ContinuousClock.now
             let result = await ClipboardSearchService.inBackground {
                 Self.computePage(snapshot: snapshot, query: query, filter: filter, visibleCount: count)
             }
             guard !Task.isCancelled, let self else { return }
+            self.lastSearchTime = start.duration(to: .now)
             self.page = result
             self.pending = nil
             self.isReplacing = false
@@ -169,6 +184,7 @@ final class ClipboardPanelSearch: ObservableObject {
     static let renderPageSize = 200
 
     struct Page: Sendable {
+        let revision = UUID()
         let items: [ClipboardItem]
         let hasMore: Bool
         let totalCount: Int
