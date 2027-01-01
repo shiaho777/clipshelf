@@ -156,6 +156,7 @@ struct ClipboardItemRow: View {
     var onTransform: ((String) -> Void)? = nil
     var isSelected: Bool = false
     var onSelect: (() -> Void)? = nil
+    var onHoverChange: ((Bool) -> Void)? = nil
     var highlighter: FuzzySearch.Highlighter? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var lang = LanguageManager.shared
@@ -187,7 +188,6 @@ struct ClipboardItemRow: View {
     }
 
     private static func isCodeContent(_ content: String) -> Bool {
-        guard content.utf8.count <= 4096 else { return ContentDetector.looksLikeCode(content) }
         let key = content as NSString
         if let hit = codeVerdictCache.object(forKey: key) { return hit.boolValue }
         let verdict = ContentDetector.looksLikeCode(content)
@@ -230,7 +230,7 @@ struct ClipboardItemRow: View {
     }
 
     private var rowText: String {
-        item.type == .text ? item.content : item.text.textForDisplay(upTo: 2048)
+        item.text.textForDisplay(upTo: 2048)
     }
 
     var body: some View {
@@ -423,6 +423,7 @@ struct ClipboardItemRow: View {
             }
             if hovering || RowHoverTracker.shared.itemID == item.id {
                 RowHoverTracker.shared.set(hovering ? item.id : nil)
+                onHoverChange?(hovering)
             }
         }
         .overlay(alignment: .top) {
@@ -592,13 +593,22 @@ struct ClipboardItemRow: View {
         )
     }
 
-    private func textGlyph(detection: ContentDetectionResult, content: String) -> HistoryGlyph {
-        if detection.isURL { return HistoryGlyph(symbol: "link", tint: .blue) }
-        if detection.isFilePath { return HistoryGlyph(symbol: "folder.fill", tint: .orange) }
-        if item.type == .richText { return HistoryGlyph(symbol: "doc.richtext", tint: .teal) }
-        if Self.isCodeContent(content) {
-            return HistoryGlyph(symbol: "chevron.left.forwardslash.chevron.right", tint: .purple)
+    @ViewBuilder
+    private func textGlyph(detection: ContentDetectionResult, content: String) -> some View {
+        if detection.isURL {
+            HistoryGlyph(symbol: "link", tint: .blue)
+        } else if detection.isFilePath {
+            HistoryGlyph(symbol: "folder.fill", tint: .orange)
+        } else if item.type == .richText {
+            HistoryGlyph(symbol: "doc.richtext", tint: .teal)
+        } else if content.utf8.count > 4096 {
+            LongTextGlyph(text: item.text, fallback: sourceGlyph)
+        } else {
+            Self.isCodeContent(content) ? HistoryGlyph.code : sourceGlyph
         }
+    }
+
+    private var sourceGlyph: HistoryGlyph {
         switch item.sourceBundleID {
         case "com.apple.iCal": return HistoryGlyph(symbol: "calendar", tint: .pink)
         case "com.apple.Maps": return HistoryGlyph(symbol: "mappin.circle.fill", tint: .teal)
@@ -679,7 +689,27 @@ struct ClipboardItemRow: View {
     }
 }
 
+private struct LongTextGlyph: View {
+    let text: ClipboardText
+    let fallback: HistoryGlyph
+    @State private var code: ClipboardText?
+
+    var body: some View {
+        (code == text ? HistoryGlyph.code : fallback)
+            .task(id: text) {
+                do { try await Task.sleep(for: .milliseconds(65)) } catch { return }
+                let result = await ClipboardSearchService.inBackground(priority: .utility) { [text] in
+                    !Task.isCancelled && ContentDetector.looksLikeCode(text.value)
+                }
+                guard !Task.isCancelled else { return }
+                code = result ? text : nil
+            }
+    }
+}
+
 private struct HistoryGlyph: View {
+    static var code: HistoryGlyph { HistoryGlyph(symbol: "chevron.left.forwardslash.chevron.right", tint: .purple) }
+
     let symbol: String
     let tint: Color
 

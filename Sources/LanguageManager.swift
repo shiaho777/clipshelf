@@ -90,10 +90,16 @@ class LanguageManager: ObservableObject {
         }
     }
 
+    private static let chinese = localization("zh-Hans")
+    private static let english = localization("en")
+
+    private static func localization(_ name: String) -> Bundle {
+        guard let path = Bundle.main.path(forResource: name, ofType: "lproj") else { return .main }
+        return Bundle(path: path) ?? .main
+    }
+
     var bundle: Bundle {
-        guard let path = Bundle.main.path(forResource: language == "zh" ? "zh-Hans" : "en", ofType: "lproj"),
-              let bundle = Bundle(path: path) else { return .main }
-        return bundle
+        language == "zh" ? Self.chinese : Self.english
     }
 
     func l(_ key: String) -> String {

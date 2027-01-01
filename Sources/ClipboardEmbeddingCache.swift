@@ -170,27 +170,28 @@ final class ClipboardEmbeddingCache {
         if pending.updateValue(item.text, forKey: item.id) == nil { queue.append(item.id) }
     }
 
-    private func advance(_ store: SQLiteHistoryStore) {
+    private func advance(_ store: SQLiteHistoryStore, reusing previous: ClipboardEmbeddingPolicy.Segments = .init()) {
         guard active == nil else { return }
         while let id = queue.popLast() {
             guard let text = pending.removeValue(forKey: id) else { continue }
             let version = generation
             let task = Task<Void, Never>.detached(priority: .utility) { [weak self] in
+                var segments = previous
                 let vector: [Float32]? = autoreleasepool {
                     guard !Task.isCancelled else { return nil }
                     let content = text.value
-                    guard let result = SemanticSearchService.shared.computeEmbedding(for: content),
+                    guard let result = SemanticSearchService.shared.computeEmbedding(for: content, reusing: &segments),
                           !Task.isCancelled, store.saveEmbedding(result, for: id, matching: content) else { return nil }
                     return result
                 }
-                await self?.finish(id, vector: vector, store: store, version: version)
+                await self?.finish(id, vector: vector, store: store, version: version, segments: segments)
             }
             active = (id, task)
             return
         }
     }
 
-    private func finish(_ id: UUID, vector: [Float32]?, store: SQLiteHistoryStore, version: Int) {
+    private func finish(_ id: UUID, vector: [Float32]?, store: SQLiteHistoryStore, version: Int, segments: ClipboardEmbeddingPolicy.Segments) {
         guard generation == version else { return }
         active = nil
         if !Task.isCancelled, let vector {
@@ -202,6 +203,6 @@ final class ClipboardEmbeddingCache {
             }
             if unmappedCount.isMultiple(of: 512) { compactIfNeeded() }
         }
-        advance(store)
+        advance(store, reusing: segments)
     }
 }

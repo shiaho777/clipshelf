@@ -75,11 +75,12 @@ struct MenuBarView: View {
     private func updateFilteredItems(reset: Bool = false, loadMore: Bool = false, debounce: Bool = false) {
         search.update(
             snapshot: clipboardManager.searchSnapshot(), text: searchText, filter: filterType,
-            reset: reset, loadMore: loadMore, debounce: debounce
+            reset: reset, loadMore: loadMore, debounce: debounce, storedCount: clipboardManager.totalStoredCount
         ) { page in
             if reset {
                 interactionRevision += 1
                 keyboardFocus = false
+                hoveredID = RowHoverTracker.shared.itemID
                 if let first = page.items.first { scrollProxy?.scrollTo(first.id, anchor: .top) }
             }
             fitResults(filterType == .all && searchText.isEmpty ? nil : page.items.count)
@@ -107,16 +108,15 @@ struct MenuBarView: View {
         let count = filteredItems.count
         guard count > 0, !search.isReplacing else { return }
         RowHoverTracker.shared.set(nil)
-        keyboardFocus = true
+        if hoveredID != nil { hoveredID = nil }
+        if !keyboardFocus { keyboardFocus = true }
         let newIndex: Int
         if let current = focusedIndex {
             newIndex = max(0, min(count - 1, current + direction))
         } else {
             newIndex = direction > 0 ? 0 : count - 1
         }
-        withAnimation(reduceMotion ? nil : MochiSpring.standard.animation) {
-            focusedIndex = newIndex
-        }
+        if focusedIndex != newIndex { focusedIndex = newIndex }
         if newIndex < filteredItems.count {
             scrollProxy?.scrollTo(filteredItems[newIndex].id, anchor: UnitPoint(x: 0.5, y: 0.32))
         }
@@ -236,15 +236,12 @@ struct MenuBarView: View {
     }
 
     @ViewBuilder
-    private func historyRow(index: Int, item: ClipboardItem) -> some View {
+    private func historyRow(_ item: ClipboardItem, state: HistoryRowState) -> some View {
         let isImageRow = item.type == .image
         let isFileURLRow = item.type == .fileURL
         let imageURL = isImageRow ? clipboardManager.imageFileURL(for: item) : nil
         let rowFilePaths = isFileURLRow ? item.filePaths : []
-        let isFocused = focusedIndex == index && (keyboardFocus || hoveredID == nil)
-        let isUnlocked = unlockedItemIDs.contains(item.id)
-        let isSelected = selectedItemIDs.contains(item.id)
-        let selectAction: (() -> Void)? = isMultiSelectMode ? {
+        let selectAction: (() -> Void)? = state.multiple ? {
             withAnimation(reduceMotion ? nil : MochiSpring.standard.animation) {
                 if selectedItemIDs.contains(item.id) {
                     selectedItemIDs.remove(item.id)
@@ -259,10 +256,10 @@ struct MenuBarView: View {
         ClipboardItemRow(
             item: item,
             imageURL: imageURL,
-            isFocused: isFocused,
-            keyboardFocus: keyboardFocus,
-            compact: compact,
-            committed: committedID == item.id,
+            isFocused: state.focused,
+            keyboardFocus: state.keyboard,
+            compact: state.compact,
+            committed: state.committed,
             onAction: { perform($0, on: item) },
             onPin: {
                 withAnimation(reduceMotion ? nil : MochiSpring.standard.animation) {
@@ -277,10 +274,14 @@ struct MenuBarView: View {
             onPreview: { previewItem = item },
             onEdit: { if item.type != .image { editingItem = item } },
             onTransform: { handleTransform($0) },
-            isSelected: isSelected,
+            isSelected: state.selected,
             onSelect: selectAction,
+            onHoverChange: { inside in
+                guard !keyboardFocus, focusedIndex != nil else { return }
+                hoveredID = inside ? item.id : nil
+            },
             highlighter: search.page.highlighter,
-            isUnlocked: isUnlocked,
+            isUnlocked: state.unlocked,
             onUnlock: { unlockedItemIDs.insert(item.id) },
             onReorder: { sourceID, placeBefore in
                 ClipboardDragSession.end()
@@ -294,22 +295,23 @@ struct MenuBarView: View {
             },
             filePaths: rowFilePaths
         )
-        .onHover { inside in
-            if inside {
-                hoveredID = item.id
-            } else if hoveredID == item.id {
-                hoveredID = nil
-            }
-        }
     }
 
     @ViewBuilder
     private func historyList() -> some View {
         LazyVStack(spacing: 8) {
             ForEach(IndexedClipboardItems(items: filteredItems), id: \.element.id) { index, item in
-                HistoryRowSlot {
-                    historyRow(index: index, item: item)
+                let focused = focusedIndex == index && (keyboardFocus || hoveredID == nil)
+                let state = HistoryRowState(
+                    revision: search.page.revision, id: item.id, compact: compact,
+                    focused: focused, keyboard: focused && keyboardFocus, committed: committedID == item.id,
+                    multiple: isMultiSelectMode, selected: selectedItemIDs.contains(item.id),
+                    unlocked: unlockedItemIDs.contains(item.id), reduced: reduceMotion
+                )
+                HistoryRowSlot(state: state) {
+                    historyRow(item, state: state)
                 }
+                .equatable()
                 .modifier(MochiRowEntrance(index: index, expanded: expanded, reduced: reduceMotion))
                 .transition(reduceMotion ? .identity : .asymmetric(
                     insertion: .opacity.combined(with: .offset(y: 25)).combined(with: .scale(scale: 0.91)),
@@ -746,7 +748,26 @@ struct MenuBarView: View {
     }
 }
 
-private struct HistoryRowSlot<Content: View>: View {
+struct HistoryRowState: Equatable {
+    let revision: UUID
+    let id: UUID
+    let compact: Bool
+    let focused: Bool
+    let keyboard: Bool
+    let committed: Bool
+    let multiple: Bool
+    let selected: Bool
+    let unlocked: Bool
+    let reduced: Bool
+}
+
+private struct HistoryRowSlot<Content: View>: View, Equatable {
+    let state: HistoryRowState
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.state == rhs.state
+    }
+
     @ViewBuilder var content: () -> Content
     private final class Measurement {
         var height: CGFloat = 0

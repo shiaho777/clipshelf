@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Changed
+- Render long clipboard entries from a bounded preview and classify their full text for the code icon in the background. Avoid rebuilding unchanged cards as focus moves.
+- Respond sooner to multi-character searches in smaller histories and keep the longer debounce for broad or slow queries.
+- Reuse identical document segments during semantic indexing with a bounded, in-memory cache that expires when the queue drains.
 - Redesign the macOS panel for ClipShelf 2.0 with Material 3 Expressive cards, search, filters, themed settings, editors and previews. Add is now in the header. Multi-select, language and settings remain available in the floating toolbar.
 - Port Mochi Compose spring motion, pointer feedback and continuous corners to SwiftUI and AppKit. Respect Reduce Motion and keep the preferred panel height when a short search temporarily reduces the list.
 - Keep the previous results visible while searching and suspend selection until the updated results arrive.
