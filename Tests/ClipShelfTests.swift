@@ -344,6 +344,52 @@ final class ClipboardManagerTests: XCTestCase {
         XCTAssertEqual(mgr.items.first?.content, "duplicate")
     }
 
+    func testDuplicateIndexPromotesRemainingIDsAndClearsBothStores() {
+        var index = ClipboardDuplicateIndex<String>()
+        let first = UUID(), second = UUID(), third = UUID(), fourth = UUID()
+        for id in [first, second, third, first, second] {
+            index.insert(id, for: "same")
+        }
+        index.insert(fourth, for: "other")
+        XCTAssertEqual(index["same"], [first, second, third])
+        index.remove(second, for: "same")
+        index.remove(fourth, for: "same")
+        XCTAssertEqual(index["same"], [first, third])
+        index.remove(first, for: "same")
+        XCTAssertEqual(index["same"], [third])
+        index.remove(third, for: "same")
+        XCTAssertNil(index["same"])
+        XCTAssertEqual(index["other"], [fourth])
+        index.insert(second, for: "other")
+        index.reset(for: 0)
+        index.insert(first, for: "other")
+        XCTAssertEqual(index["other"], [first])
+    }
+
+    func testMediumClipboardPayloadsKeepExactBytesAndPersistenceIdentity() throws {
+        let text = String(repeating: "周会 cafe\u{301} 👩🏽‍💻\r\n", count: 72)
+        let rtf = Data(String(repeating: "{\\b text}\\par\n", count: 128).utf8)
+        let item = ClipboardItem(content: text, rtfData: rtf, type: .richText)
+        XCTAssertLessThan(text.utf8.count, 4096)
+        XCTAssertLessThan(rtf.count, 4096)
+        XCTAssertLessThan(item.text.storedByteCount, text.utf8.count / 2)
+        XCTAssertLessThan(item.storedRTFByteCount, rtf.count / 2)
+        XCTAssertEqual(Array(item.content.utf8), Array(text.utf8))
+        XCTAssertEqual(item.rtfData, rtf)
+        var image = ClipboardItem(type: .image, ocrText: text)
+        let plain = ClipboardItem(id: image.id, type: .image, timestamp: image.timestamp, ocrText: text, compactText: false)
+        XCTAssertLessThan(try XCTUnwrap(image.ocrPayload).storedByteCount, text.utf8.count / 2)
+        XCTAssertEqual(image, plain)
+        XCTAssertEqual(SQLiteHistoryStore.persistenceFingerprint(of: image), SQLiteHistoryStore.persistenceFingerprint(of: plain))
+        let restored = try JSONDecoder().decode(ClipboardItem.self, from: JSONEncoder().encode(image))
+        XCTAssertEqual(Array(try XCTUnwrap(restored.recognizedText).utf8), Array(text.utf8))
+        image.ocrText = nil
+        XCTAssertNil(image.ocrPayload)
+        image.ocrText = ""
+        XCTAssertEqual(image.ocrText, "")
+        XCTAssertNil(image.recognizedText)
+    }
+
     func testLargeClipboardPayloadsKeepTheirExactBytesAcrossCopiesAndEdits() throws {
         let text = String(repeating: "e\u{301} 中文 👩🏽‍💻\r\n", count: 4096)
         let rtf = Data(String(repeating: "{\\b formatted text}\\par\n", count: 4096).utf8)

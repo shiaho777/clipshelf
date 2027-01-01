@@ -981,6 +981,7 @@ class ClipboardManager: ObservableObject {
             rebuildItemIndexes()
             noteHistoryMutation()
             embeddings.warm(items, in: historyStore)
+            if historyStore is SQLiteHistoryStore, !items.isEmpty { releaseUnusedMemory() }
         }
         catch { logger.error("Failed to load clipboard history: \(error.localizedDescription)") }
     }

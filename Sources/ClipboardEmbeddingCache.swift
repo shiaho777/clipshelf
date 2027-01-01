@@ -189,6 +189,7 @@ final class ClipboardEmbeddingCache {
             active = (id, task)
             return
         }
+        compactIfNeeded()
     }
 
     private func finish(_ id: UUID, vector: [Float32]?, store: SQLiteHistoryStore, version: Int, segments: ClipboardEmbeddingPolicy.Segments) {
@@ -201,7 +202,7 @@ final class ClipboardEmbeddingCache {
             if order.count > capacity, let evicted = vectors.removeValue(forKey: order.removeFirst()), !evicted.isMapped {
                 unmappedCount -= 1
             }
-            if unmappedCount.isMultiple(of: 512) { compactIfNeeded() }
+            if unmappedCount >= 512 { compactIfNeeded() }
         }
         advance(store, reusing: segments)
     }

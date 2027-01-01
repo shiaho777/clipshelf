@@ -4,11 +4,12 @@ import CryptoKit
 import Compression
 
 private final class CompressedPayload: Sendable {
+    static let minimumSize = 1024
     let bytes: Data
     let originalCount: Int
 
     init?(_ input: UnsafeRawBufferPointer) {
-        guard input.count >= 4096, let source = input.bindMemory(to: UInt8.self).baseAddress else { return nil }
+        guard input.count >= Self.minimumSize, let source = input.bindMemory(to: UInt8.self).baseAddress else { return nil }
         let capacity = input.count - input.count / 4
         let output = UnsafeMutablePointer<UInt8>.allocate(capacity: capacity)
         defer { output.deallocate() }
@@ -51,7 +52,7 @@ struct ClipboardText: Hashable, Sendable {
     private let storage: Storage
 
     init(_ text: String, compact: Bool = true) {
-        if compact, text.utf8.count >= 8192 {
+        if compact, text.utf8.count >= CompressedPayload.minimumSize {
             var source = text
             if let payload = source.withUTF8({ CompressedPayload(UnsafeRawBufferPointer($0)) }) {
                 storage = .packed(payload, text.hashValue)
@@ -110,7 +111,7 @@ private enum RichTextPayload: Equatable, Sendable {
     case deferred(SQLiteHistoryStore.PanelReader, Int64)
 
     init(_ data: Data, compact: Bool = true) {
-        if compact, data.count >= 4096, let payload = data.withUnsafeBytes({ CompressedPayload($0) }) {
+        if compact, data.count >= CompressedPayload.minimumSize, let payload = data.withUnsafeBytes({ CompressedPayload($0) }) {
             self = .packed(payload)
         } else {
             self = .plain(data)
@@ -242,7 +243,11 @@ struct ClipboardItem: Identifiable, Codable, Equatable {
     var useCount: Int
     var imageHash: String?
     var imageFileName: String?
-    var ocrText: String?
+    private(set) var ocrPayload: ClipboardText?
+    var ocrText: String? {
+        get { ocrPayload?.value }
+        set { ocrPayload = newValue.map { ClipboardText($0) } }
+    }
     var recognizedText: String? {
         guard let ocrText, !ocrText.isEmpty else { return nil }
         return ocrText
@@ -270,7 +275,7 @@ struct ClipboardItem: Identifiable, Codable, Equatable {
         self.useCount = useCount
         self.imageHash = imageHash
         self.imageFileName = imageFileName
-        self.ocrText = ocrText
+        self.ocrPayload = ocrText.map { ClipboardText($0, compact: compactText) }
         self.sourceBundleID = sourceBundleID
         self.sourceAppName = sourceAppName
         self.isSensitive = isSensitive
@@ -289,7 +294,7 @@ struct ClipboardItem: Identifiable, Codable, Equatable {
         useCount = try container.decodeIfPresent(Int.self, forKey: .useCount) ?? 0
         imageHash = try container.decodeIfPresent(String.self, forKey: .imageHash)
         imageFileName = try container.decodeIfPresent(String.self, forKey: .imageFileName)
-        ocrText = try container.decodeIfPresent(String.self, forKey: .ocrText)
+        ocrPayload = try container.decodeIfPresent(String.self, forKey: .ocrText).map { ClipboardText($0) }
         sourceBundleID = try container.decodeIfPresent(String.self, forKey: .sourceBundleID)
         sourceAppName = try container.decodeIfPresent(String.self, forKey: .sourceAppName)
         isSensitive = try container.decodeIfPresent(Bool.self, forKey: .isSensitive) ?? false
@@ -347,7 +352,7 @@ struct ClipboardItem: Identifiable, Codable, Equatable {
         lhs.id == rhs.id && lhs.text == rhs.text && lhs.imageData == rhs.imageData &&
         lhs.richText == rhs.richText && lhs.type == rhs.type && lhs.timestamp == rhs.timestamp &&
         lhs.isPinned == rhs.isPinned && lhs.useCount == rhs.useCount && lhs.imageHash == rhs.imageHash &&
-        lhs.imageFileName == rhs.imageFileName && lhs.ocrText == rhs.ocrText &&
+        lhs.imageFileName == rhs.imageFileName && lhs.ocrPayload == rhs.ocrPayload &&
         lhs.sourceBundleID == rhs.sourceBundleID && lhs.sourceAppName == rhs.sourceAppName &&
         lhs.isSensitive == rhs.isSensitive && lhs.expiresAt == rhs.expiresAt &&
         lhs.isScreenshot == rhs.isScreenshot

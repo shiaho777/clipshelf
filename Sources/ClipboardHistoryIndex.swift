@@ -27,21 +27,56 @@ struct ClipboardItemLookup: Sendable {
     }
 }
 
+struct ClipboardDuplicateIndex<Key: Hashable> {
+    private var first: [Key: UUID] = [:]
+    private var others: [Key: Set<UUID>] = [:]
+
+    subscript(key: Key) -> Set<UUID>? {
+        guard let id = first[key] else { return nil }
+        var ids = others[key] ?? []
+        ids.insert(id)
+        return ids
+    }
+
+    mutating func insert(_ id: UUID, for key: Key) {
+        if let existing = first[key] {
+            if existing != id { others[key, default: []].insert(id) }
+        } else {
+            first[key] = id
+        }
+    }
+
+    mutating func remove(_ id: UUID, for key: Key) {
+        if first[key] == id {
+            first[key] = others[key]?.popFirst()
+        } else {
+            others[key]?.remove(id)
+        }
+        if others[key]?.isEmpty == true { others[key] = nil }
+    }
+
+    mutating func reset(for count: Int) {
+        first.removeAll(keepingCapacity: first.capacity <= count * 2)
+        others.removeAll()
+    }
+}
+
 @MainActor
 final class ClipboardHistoryIndex {
     private var offsets: [UUID: Int] = [:]
     private var headShift = 0
     private(set) var additional: [UUID: ClipboardItem] = [:]
-    private(set) var unpinnedIDsByContentKey: [ClipboardContentIndexKey: Set<UUID>] = [:]
-    private(set) var unpinnedImageIDsByHash: [String: Set<UUID>] = [:]
+    private(set) var unpinnedIDsByContentKey = ClipboardDuplicateIndex<ClipboardContentIndexKey>()
+    private(set) var unpinnedImageIDsByHash = ClipboardDuplicateIndex<String>()
     private(set) var imageFileReferenceCounts: [String: Int] = [:]
 
     func rebuild(from items: [ClipboardItem]) {
-        offsets.removeAll(keepingCapacity: true)
+        offsets.removeAll(keepingCapacity: offsets.capacity <= items.count * 2)
+        offsets.reserveCapacity(items.count)
         additional.removeAll()
-        unpinnedIDsByContentKey.removeAll(keepingCapacity: true)
-        unpinnedImageIDsByHash.removeAll(keepingCapacity: true)
-        imageFileReferenceCounts.removeAll(keepingCapacity: true)
+        unpinnedIDsByContentKey.reset(for: items.count)
+        unpinnedImageIDsByHash.reset(for: items.count)
+        imageFileReferenceCounts.removeAll(keepingCapacity: imageFileReferenceCounts.capacity <= items.count * 2)
         headShift = 0
         for (index, item) in items.enumerated() {
             offsets[item.id] = index
@@ -51,7 +86,8 @@ final class ClipboardHistoryIndex {
 
     func rebuildPositions(_ items: [ClipboardItem]) {
         headShift = 0
-        offsets.removeAll(keepingCapacity: true)
+        offsets.removeAll(keepingCapacity: offsets.capacity <= items.count * 2)
+        offsets.reserveCapacity(items.count)
         for (index, item) in items.enumerated() { offsets[item.id] = index }
     }
 
@@ -138,10 +174,10 @@ final class ClipboardHistoryIndex {
         guard !item.isPinned else { return }
         switch item.type {
         case .text, .richText, .fileURL:
-            unpinnedIDsByContentKey[ClipboardContentIndexKey(type: item.type, content: item.text), default: []].insert(item.id)
+            unpinnedIDsByContentKey.insert(item.id, for: ClipboardContentIndexKey(type: item.type, content: item.text))
         case .image:
             if let hash = item.imageHash {
-                unpinnedImageIDsByHash[hash, default: []].insert(item.id)
+                unpinnedImageIDsByHash.insert(item.id, for: hash)
             }
         }
     }
@@ -151,16 +187,10 @@ final class ClipboardHistoryIndex {
         switch item.type {
         case .text, .richText, .fileURL:
             let key = ClipboardContentIndexKey(type: item.type, content: item.text)
-            unpinnedIDsByContentKey[key]?.remove(item.id)
-            if unpinnedIDsByContentKey[key]?.isEmpty == true {
-                unpinnedIDsByContentKey.removeValue(forKey: key)
-            }
+            unpinnedIDsByContentKey.remove(item.id, for: key)
         case .image:
             if let hash = item.imageHash {
-                unpinnedImageIDsByHash[hash]?.remove(item.id)
-                if unpinnedImageIDsByHash[hash]?.isEmpty == true {
-                    unpinnedImageIDsByHash.removeValue(forKey: hash)
-                }
+                unpinnedImageIDsByHash.remove(item.id, for: hash)
             }
         }
     }
