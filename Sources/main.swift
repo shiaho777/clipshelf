@@ -295,7 +295,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }, completionHandler: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                panel.orderOut(nil)
+                autoreleasepool { panel.orderOut(nil) }
                 self.clipboardManager.cancelThumbnailPrefetch()
                 self.panelTarget = nil
                 self.isPanelAnimating = false

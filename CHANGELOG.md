@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Changed
+- Reuse lossless thumbnail pixels for image-heavy scrolling, keep PNG support for other formats, and detach history cards and release decoded buffers when the panel closes.
 - Reduce resident memory by storing single history matches without separate sets, compressing eligible text, rich text and OCR results losslessly, and reclaiming startup database pages and embedding buffers sooner.
 - Prefetch one nearby thumbnail while scrolling, reuse decoded images when mounting history cards, and limit redraws when a thumbnail arrives.
 - Reduce panel opening and keyboard navigation work, limit decoded thumbnails, and detach panel callbacks and image loads on dismissal.
