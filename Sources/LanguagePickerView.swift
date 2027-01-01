@@ -11,9 +11,10 @@ struct LanguagePickerView: View {
     var body: some View {
         VStack(spacing: 20) {
             if title == nil && !showsCurrentSelection {
-                Image(systemName: "globe")
-                    .font(.system(size: 34, weight: .medium))
-                    .foregroundStyle(Color.accentColor)
+                Image(nsImage: NSApplication.shared.applicationIconImage)
+                    .resizable()
+                    .frame(width: 78, height: 78)
+                    .accessibilityHidden(true)
                 Text(lang.l("language.choose.title"))
                     .font(.system(size: 19, weight: .semibold))
             }
@@ -65,14 +66,14 @@ struct LanguagePickerView: View {
             .padding(.vertical, 14)
             .frame(maxWidth: .infinity)
             .background(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(Color.primary.opacity(selected ? 0.10 : 0.05))
+                MochiRectangle(radius: 20)
+                    .fill(selected ? Color.accentColor.opacity(0.16) : DesignSystem.card)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(selected ? Color.accentColor.opacity(0.55) : Color.primary.opacity(0.08), lineWidth: 1)
+                MochiRectangle(radius: 20)
+                    .stroke(selected ? Color.accentColor.opacity(0.55) : Color.clear, lineWidth: 1)
             )
-            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .contentShape(MochiRectangle(radius: 20))
         }
         .buttonStyle(ShelfButtonStyle())
     }

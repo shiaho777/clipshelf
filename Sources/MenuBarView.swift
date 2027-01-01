@@ -29,6 +29,8 @@ struct MenuBarView: View {
     @State private var previewItem: ClipboardItem?
     @State private var showClearConfirm = false
     @State private var showAddItem = false
+    @State private var draft = AddHistoryDraft()
+    @State private var toolbarInset: CGFloat = 60
     @State private var addedItemID: UUID?
     @State private var editingItem: ClipboardItem?
     @State private var scrollProxy: ScrollViewProxy?
@@ -44,15 +46,27 @@ struct MenuBarView: View {
     @State private var cachedAppFilters: [FilterType] = []
     @FocusState private var isSearchFocused: Bool
     @Namespace private var filterAnimation
+    @AppStorage(ShelfTheme.key) private var theme = ShelfTheme.ocean
+    @State private var compact = false
+    @State private var expanded = ProcessInfo.processInfo.arguments.contains("-ClipShelfRenderPreview")
+    @State private var opened = ProcessInfo.processInfo.arguments.contains("-ClipShelfRenderPreview")
+    @State private var searchPulse = false
+    @State private var keyboardFocus = false
+    @State private var hoveredID: UUID?
+    @State private var committedID: UUID?
+    @State private var interactionRevision = 0
+    private let fitResults: (Int?) -> Void
     let onAction: (ClipboardItem, PanelAction) -> Bool
     @EnvironmentObject private var frontmostApp: FrontmostAppInfo
 
     init(
         clipboardManager: ClipboardManager,
         onAction: @escaping (ClipboardItem, PanelAction) -> Bool = { _, _ in false },
-        navigation: PanelNavigation = PanelNavigation()
+        navigation: PanelNavigation = PanelNavigation(),
+        fitResults: @escaping (Int?) -> Void = { _ in }
     ) {
         self.navigation = navigation
+        self.fitResults = fitResults
         self.clipboardManager = clipboardManager
         self.onAction = onAction
         _search = StateObject(wrappedValue: ClipboardPanelSearch(initialItems: clipboardManager.items))
@@ -63,9 +77,16 @@ struct MenuBarView: View {
             snapshot: clipboardManager.searchSnapshot(), text: searchText, filter: filterType,
             reset: reset, loadMore: loadMore, debounce: debounce
         ) { page in
+            if reset {
+                interactionRevision += 1
+                keyboardFocus = false
+                if let first = page.items.first { scrollProxy?.scrollTo(first.id, anchor: .top) }
+            }
+            fitResults(filterType == .all && searchText.isEmpty ? nil : page.items.count)
             clipboardManager.prefetchThumbnails(for: page.items)
-            if let hovered = RowHoverTracker.shared.itemID, !page.items.contains(where: { $0.id == hovered }) {
+            if let hovered = hoveredID ?? RowHoverTracker.shared.itemID, !page.items.contains(where: { $0.id == hovered }) {
                 RowHoverTracker.shared.set(nil)
+                hoveredID = nil
             }
             if page.items.isEmpty {
                 focusedIndex = nil
@@ -78,35 +99,42 @@ struct MenuBarView: View {
     }
 
     private func loadMoreItems() {
+        guard !search.isReplacing else { return }
         updateFilteredItems(loadMore: true)
     }
 
     private func moveFocus(_ direction: Int) {
         let count = filteredItems.count
-        guard count > 0 else { return }
+        guard count > 0, !search.isReplacing else { return }
         RowHoverTracker.shared.set(nil)
+        keyboardFocus = true
         let newIndex: Int
         if let current = focusedIndex {
             newIndex = max(0, min(count - 1, current + direction))
         } else {
             newIndex = direction > 0 ? 0 : count - 1
         }
-        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.1)) {
+        withAnimation(reduceMotion ? nil : MochiSpring.standard.animation) {
             focusedIndex = newIndex
         }
         if newIndex < filteredItems.count {
-            scrollProxy?.scrollTo(filteredItems[newIndex].id, anchor: .center)
+            scrollProxy?.scrollTo(filteredItems[newIndex].id, anchor: UnitPoint(x: 0.5, y: 0.32))
         }
     }
     
+    private var actionIndex: Int? {
+        guard let focusedIndex, filteredItems.indices.contains(focusedIndex) else { return nil }
+        return focusedIndex
+    }
+
     private func confirmFocused(asPlainText: Bool = false) {
-        guard let idx = focusedIndex, idx >= 0, idx < filteredItems.count else { return }
+        guard !search.isReplacing, let idx = actionIndex else { return }
         perform(.selection(plainText: asPlainText), on: filteredItems[idx])
     }
 
     private func perform(_ action: PanelAction, on item: ClipboardItem) {
         withItemUnlocked(item) {
-            _ = onAction(item, action)
+            if onAction(item, action) { committedID = item.id }
         }
     }
 
@@ -150,18 +178,18 @@ struct MenuBarView: View {
     private func cycleFilter() {
         let all = FilterType.staticCases
         guard let i = all.firstIndex(of: filterType) else {
-            withAnimation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.75)) { filterType = .all }
+            withAnimation(reduceMotion ? nil : MochiSpring.standard.animation) { filterType = .all }
             focusedIndex = nil
             return
         }
-        withAnimation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.75)) {
+        withAnimation(reduceMotion ? nil : MochiSpring.standard.animation) {
             filterType = all[(i + 1) % all.count]
         }
         focusedIndex = nil
     }
 
     private func toggleMultiSelect() {
-        withAnimation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.75)) {
+        withAnimation(reduceMotion ? nil : MochiSpring.standard.animation) {
             isMultiSelectMode.toggle()
             if !isMultiSelectMode {
                 selectedItemIDs.removeAll()
@@ -170,7 +198,17 @@ struct MenuBarView: View {
         }
     }
 
+    private func compareSelected() {
+        guard !search.isReplacing, selectedItemIDs.count == 2 else { return }
+        let ordered = selectionOrder.compactMap { id in filteredItems.first { $0.id == id } }
+        guard ordered.count == 2 else { return }
+        withSelectionUnlocked(ordered) {
+            diffPair = DiffPair(itemA: ordered[0], itemB: ordered[1])
+        }
+    }
+
     private func mergeAndCopySelected() {
+        guard !search.isReplacing else { return }
         let selectedItems = filteredItems.filter { selectedItemIDs.contains($0.id) }
         guard !selectedItems.isEmpty else { return }
         withSelectionUnlocked(selectedItems) { [self] in
@@ -185,6 +223,7 @@ struct MenuBarView: View {
             guard onAction(mergedItem, .copy) else { return }
             isMultiSelectMode = false
             selectedItemIDs.removeAll()
+            selectionOrder.removeAll()
         }
     }
 
@@ -202,11 +241,11 @@ struct MenuBarView: View {
         let isFileURLRow = item.type == .fileURL
         let imageURL = isImageRow ? clipboardManager.imageFileURL(for: item) : nil
         let rowFilePaths = isFileURLRow ? item.filePaths : []
-        let isFocused = focusedIndex == index
+        let isFocused = focusedIndex == index && (keyboardFocus || hoveredID == nil)
         let isUnlocked = unlockedItemIDs.contains(item.id)
         let isSelected = selectedItemIDs.contains(item.id)
         let selectAction: (() -> Void)? = isMultiSelectMode ? {
-            withAnimation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.7)) {
+            withAnimation(reduceMotion ? nil : MochiSpring.standard.animation) {
                 if selectedItemIDs.contains(item.id) {
                     selectedItemIDs.remove(item.id)
                     selectionOrder.removeAll { $0 == item.id }
@@ -221,14 +260,17 @@ struct MenuBarView: View {
             item: item,
             imageURL: imageURL,
             isFocused: isFocused,
+            keyboardFocus: keyboardFocus,
+            compact: compact,
+            committed: committedID == item.id,
             onAction: { perform($0, on: item) },
             onPin: {
-                withAnimation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.72)) {
+                withAnimation(reduceMotion ? nil : MochiSpring.standard.animation) {
                     clipboardManager.togglePin(item)
                 }
             },
             onDelete: {
-                withAnimation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.75)) {
+                withAnimation(reduceMotion ? nil : MochiSpring.standard.animation) {
                     clipboardManager.deleteItem(item)
                 }
             },
@@ -242,7 +284,7 @@ struct MenuBarView: View {
             onUnlock: { unlockedItemIDs.insert(item.id) },
             onReorder: { sourceID, placeBefore in
                 ClipboardDragSession.end()
-                withAnimation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.8)) {
+                withAnimation(reduceMotion ? nil : MochiSpring.standard.animation) {
                     if placeBefore {
                         clipboardManager.moveItem(id: sourceID, before: item.id)
                     } else {
@@ -252,15 +294,27 @@ struct MenuBarView: View {
             },
             filePaths: rowFilePaths
         )
+        .onHover { inside in
+            if inside {
+                hoveredID = item.id
+            } else if hoveredID == item.id {
+                hoveredID = nil
+            }
+        }
     }
 
     @ViewBuilder
     private func historyList() -> some View {
-        LazyVStack(spacing: 2) {
+        LazyVStack(spacing: 8) {
             ForEach(IndexedClipboardItems(items: filteredItems), id: \.element.id) { index, item in
                 HistoryRowSlot {
                     historyRow(index: index, item: item)
                 }
+                .modifier(MochiRowEntrance(index: index, expanded: expanded, reduced: reduceMotion))
+                .transition(reduceMotion ? .identity : .asymmetric(
+                    insertion: .opacity.combined(with: .offset(y: 25)).combined(with: .scale(scale: 0.91)),
+                    removal: .opacity.combined(with: .offset(y: -22)).combined(with: .scale(scale: 0.94))
+                ))
             }
             if search.page.hasMore {
                 Button(action: loadMoreItems) {
@@ -274,12 +328,14 @@ struct MenuBarView: View {
                 .onAppear { loadMoreItems() }
             }
         }
-        .padding(.vertical, 4)
-        .padding(.horizontal, 6)
+        .padding(.horizontal, compact ? 12 : 19)
+        .animation(reduceMotion ? nil : MochiSpring.standard.animation, value: interactionRevision)
+        .allowsHitTesting(!search.isReplacing)
+        .accessibilityHidden(search.isReplacing)
     }
 
     private func selectFilter(_ type: FilterType) {
-        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.17)) {
+        withAnimation(reduceMotion ? nil : MochiSpring.standard.animation) {
             filterType = type
         }
     }
@@ -301,20 +357,22 @@ struct MenuBarView: View {
                 }
             }
         } label: {
-            HStack(spacing: 4) {
-                Image(systemName: active ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+            HStack(spacing: 3) {
+                if active { Image(systemName: "checkmark").font(.system(size: 11, weight: .bold)) }
                 Text(active ? filterType.key : lang.l("filter.source"))
                     .lineLimit(1)
+                    .minimumScaleFactor(0.8)
             }
-            .font(.system(size: 12, weight: .medium))
-            .foregroundStyle(active ? Color.accentColor : Color.secondary)
-            .padding(.horizontal, 7)
-            .frame(height: 29)
+            .padding(.horizontal, 5)
+            .frame(width: active ? (compact ? 76 : 106) : (compact ? 62 : lang.language == "zh" ? 56 : 78), height: compact ? 31 : 34)
+            .font(.system(size: compact ? 12 : 14, weight: .medium))
+            .foregroundStyle(active ? theme.onPrimary : DesignSystem.ink)
+            .background(active ? theme.primary : DesignSystem.field, in: MochiRectangle(radius: 18))
         }
-        .menuStyle(.borderlessButton)
+        .menuStyle(.button)
+        .buttonStyle(ShelfButtonStyle())
         .menuIndicator(.hidden)
-        .frame(maxWidth: 103, minHeight: 29)
-        .background(Color.accentColor.opacity(active ? 0.14 : 0), in: RoundedRectangle(cornerRadius: 8))
+        .fixedSize()
         .help(active ? filterType.key : lang.l("filter.source"))
     }
 
@@ -335,12 +393,11 @@ struct MenuBarView: View {
         return lang.l(search.page.hasMore ? "search.results.more" : "search.results", search.page.totalCount)
     }
 
-    private var toolbar: some View {
-        HStack(spacing: 2) {
-            Spacer()
+    private var utilities: some View {
+        HStack(spacing: 1) {
             LanguageSwitcherButton()
             SheetHeaderIconButton(icon: "gearshape", help: lang.l("settings.title")) {
-                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
+                withAnimation(reduceMotion ? nil : MochiSpring.standard.animation) {
                     navigation.showsSettings = true
                 }
             }
@@ -359,17 +416,57 @@ struct MenuBarView: View {
                 }
             }
         }
-        .padding(.horizontal, 12)
-        .frame(height: 38)
-        .overlay {
-            HStack(spacing: 6) {
-                Image(systemName: "square.stack.3d.up.fill")
-                    .symbolRenderingMode(.hierarchical)
-                    .foregroundStyle(Color.accentColor)
-                Text(lang.l("app.title"))
+    }
+
+    private var toolbar: some View {
+        HStack(spacing: 3) {
+            Image(nsImage: NSApplication.shared.applicationIconImage)
+                .resizable()
+                .frame(width: 32, height: 32)
+                .accessibilityHidden(true)
+            Text(lang.l("app.title"))
+                .font(.system(size: 24, weight: .bold))
+                .tracking(-0.85)
+                .foregroundStyle(DesignSystem.ink)
+            Spacer()
+            Button {
+                if !draft.isSaving { showAddItem.toggle() }
+            } label: {
+                Image(systemName: "plus")
+                    .font(.system(size: 17, weight: .medium))
+                    .frame(width: 32, height: 32)
+                    .foregroundStyle(DesignSystem.ink)
+                    .background(theme.container.opacity(0.76), in: Circle())
+                    .rotationEffect(.degrees(showAddItem ? 45 : 0))
+                    .animation(reduceMotion ? nil : (showAddItem ? MochiSpring.pop : .settle).animation, value: showAddItem)
             }
-            .font(.system(size: 13, weight: .semibold, design: .rounded))
+            .buttonStyle(ShelfButtonStyle())
+            .keyboardShortcut("n", modifiers: .command)
+            .help(lang.l(showAddItem ? "history.add.collapse" : "history.add"))
+            .accessibilityLabel(lang.l(showAddItem ? "history.add.collapse" : "history.add"))
         }
+        .padding(.horizontal, compact ? 16 : 23)
+        .frame(height: compact ? 54 : 65)
+        .background {
+            if theme == .coast { CoastHeader(active: !searchText.isEmpty) }
+        }
+    }
+
+    private var filters: some View {
+        HStack(spacing: compact ? 4 : 8) {
+            ForEach(FilterType.staticCases, id: \.self) { type in
+                ShelfTab(title: lang.l(type.key), icon: type.symbol, selected: filterType == type,
+                         namespace: filterAnimation, compact: compact, filter: true) {
+                    selectFilter(type)
+                }
+            }
+            if !cachedAppFilters.isEmpty || frontmostApp.bundleID != nil || filterType.isAppFilter {
+                sourceMenu
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, compact ? 12 : 19)
+        .frame(height: compact ? 52 : 66)
     }
 
     var body: some View {
@@ -380,7 +477,14 @@ struct MenuBarView: View {
                 mainContent
             }
         }
-        .background(DesignSystem.panel)
+        .onGeometryChange(for: Bool.self) { $0.size.width < 396 } action: { compact = $0 }
+        .modifier(ShelfSurface(radius: (compact ? 26 : 34) + (opened || reduceMotion ? 0 : 42)))
+        .onAppear {
+            withAnimation(reduceMotion ? nil : MochiSpring.standard.animation) { opened = true }
+        }
+        .onChange(of: navigation.showsSettings) { show in
+            if show { fitResults(nil) }
+        }
         .ignoresSafeArea(.container, edges: .top)
     }
 
@@ -390,90 +494,146 @@ struct MenuBarView: View {
                 SettingsEmbeddedView(
                     clipboardManager: clipboardManager,
                     onBack: {
-                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.15)) {
+                        withAnimation(reduceMotion ? nil : MochiSpring.standard.animation) {
                             navigation.showsSettings = false
                         }
                     }
                 )
             } else {
                 historyContent
+                    .transition(reduceMotion ? .identity : .opacity.combined(with: .offset(x: -44)))
             }
         }
+    }
+
+    private var bottomToolbar: some View {
+        VStack(spacing: 0) {
+            AutoPasteControl(inSettings: false)
+                .modifier(MochiFloatingToolbar(interactive: false))
+                .padding(.horizontal, compact ? 10 : 16)
+            HStack(spacing: 5) {
+                if isMultiSelectMode {
+                    Text(lang.l("multiselect.count", selectedItemIDs.count))
+                        .font(.system(size: 11, weight: .medium, design: .rounded))
+                        .foregroundStyle(DesignSystem.ink)
+                        .monospacedDigit()
+                    Spacer()
+                    HStack(spacing: 6) {
+                        if selectedItemIDs.count == 2 {
+                            BottomBarButton(icon: "arrow.left.arrow.right", label: lang.l("multiselect.compare")) { compareSelected() }
+                                .font(.system(size: 11, weight: .medium))
+                                .disabled(search.isReplacing)
+                        }
+                        BottomBarButton(icon: "arrow.triangle.merge", label: lang.l("multiselect.merge")) { mergeAndCopySelected() }
+                            .font(.system(size: 11, weight: .medium))
+                            .disabled(search.isReplacing || selectedItemIDs.isEmpty)
+                        BottomBarButton(icon: "xmark", label: lang.l("button.cancel")) { toggleMultiSelect() }
+                            .font(.system(size: 11, weight: .medium))
+                    }
+                } else {
+                    Text(resultCount)
+                        .font(.system(size: 11, weight: .medium, design: .rounded))
+                        .foregroundStyle(DesignSystem.ink)
+                        .monospacedDigit()
+                        .layoutPriority(1)
+                    ShelfKey(text: HotKeyManager.shared.mainHotKey.displayString)
+                        .fixedSize()
+                        .help(lang.l("hotkey.main"))
+                    Spacer(minLength: 0)
+                    HStack(spacing: 2) {
+                        BottomBarButton(icon: "checklist", label: lang.l("multiselect.title")) { toggleMultiSelect() }
+                        utilities
+                        SheetHeaderIconButton(icon: "xmark", help: lang.l("panel.close")) {
+                            if let panel = NSApp.keyWindow as? FloatingPanel { panel.requestClose() }
+                        }
+                    }
+                }
+            }
+            .padding(.leading, compact ? 11 : 16)
+            .padding(.trailing, compact ? 6 : 9)
+            .lineLimit(1)
+            .frame(height: 44)
+            .modifier(MochiFloatingToolbar())
+            .padding(.horizontal, compact ? 10 : 16)
+        }
+        .padding(.vertical, 8)
     }
 
     private var historyContent: some View {
         VStack(spacing: 0) {
             toolbar
             SearchField(text: $searchText, reduceMotion: reduceMotion, focus: $isSearchFocused)
-            HStack(spacing: 3) {
-                ForEach(FilterType.staticCases, id: \.self) { type in
-                    ShelfTab(title: lang.l(type.key), icon: type.symbol, selected: filterType == type, namespace: filterAnimation) {
-                        selectFilter(type)
-                    }
+                .padding(.horizontal, compact ? 12 : 19)
+                .scaleEffect(searchPulse && !reduceMotion ? 1.026 : 1)
+                .animation(reduceMotion ? nil : MochiSpring.fast.animation, value: searchPulse)
+                .task(id: searchText) {
+                    guard !searchText.isEmpty && !reduceMotion else { searchPulse = false; return }
+                    searchPulse = true
+                    do { try await Task.sleep(for: .milliseconds(60)) } catch { return }
+                    searchPulse = false
                 }
-                if !cachedAppFilters.isEmpty || frontmostApp.bundleID != nil || filterType.isAppFilter {
-                    Divider().frame(height: 15).padding(.horizontal, 2)
-                    sourceMenu
-                }
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6)
-
-            Divider().opacity(0.6)
-            AutoPasteControl(inSettings: false)
+            filters
             NoticeBanner()
 
             ScrollViewReader { proxy in
                 ScrollView {
-                    if filteredItems.isEmpty && search.isSearching {
-                        ProgressView()
-                            .controlSize(.small)
-                            .padding(.vertical, 60)
-                    } else if filteredItems.isEmpty && showOnboarding && searchText.isEmpty && filterType == .all {
-                        OnboardingView {
-                            withAnimation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.78)) {
-                                showOnboarding = false
-                            }
-                            UserDefaults.standard.set(true, forKey: "hasCompletedOnboarding")
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 20)
-                    } else if filteredItems.isEmpty {
-                        EmptyStateView(
-                            icon: searchText.isEmpty ? "clipboard" : "magnifyingglass",
-                            message: searchText.isEmpty ? lang.l("empty.message") : lang.l("search.noResults"),
-                            actionTitle: searchText.isEmpty ? nil : lang.l("search.clearSearch"),
-                            action: searchText.isEmpty ? nil : {
-                                withAnimation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.7)) {
-                                    searchText = ""
+                    VStack(spacing: 0) {
+                        if filteredItems.isEmpty && search.isSearching {
+                            ProgressView()
+                                .controlSize(.small)
+                                .padding(.vertical, 60)
+                        } else if filteredItems.isEmpty && showOnboarding && searchText.isEmpty && filterType == .all {
+                            OnboardingView {
+                                withAnimation(reduceMotion ? nil : MochiSpring.standard.animation) {
+                                    showOnboarding = false
                                 }
+                                UserDefaults.standard.set(true, forKey: "hasCompletedOnboarding")
                             }
-                        )
-                        .padding(.vertical, 60)
-                    } else {
-                        historyList()
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 20)
+                        } else if filteredItems.isEmpty {
+                            EmptyStateView(
+                                icon: searchText.isEmpty ? "clipboard" : "magnifyingglass",
+                                message: searchText.isEmpty ? lang.l("empty.message") : lang.l("search.noResults"),
+                                actionTitle: searchText.isEmpty ? nil : lang.l("search.clearSearch"),
+                                action: searchText.isEmpty ? nil : {
+                                    withAnimation(reduceMotion ? nil : MochiSpring.standard.animation) {
+                                        searchText = ""
+                                    }
+                                }
+                            )
+                            .padding(.vertical, 60)
+                        } else {
+                            historyList()
+                        }
                     }
+                    .padding(.bottom, toolbarInset)
                 }
                 .onAppear { scrollProxy = proxy }
                 .onDisappear { scrollProxy = nil }
             }
             .frame(minHeight: 0, maxHeight: .infinity)
-            .background(Color(NSColor.textBackgroundColor).opacity(0.52))
+            .overlay(alignment: .topTrailing) {
+                if search.isReplacing { ProgressView().controlSize(.small).padding(.trailing, 23).padding(.top, 6) }
+            }
             .background(KeyboardShortcutHandler(
                 onArrowPressed: { moveFocus($0) },
                 onEnterPressed: { confirmFocused(asPlainText: $0) },
                 onEscPressed: {
-                    if isMultiSelectMode {
+                    if showAddItem {
+                        if !draft.isSaving { showAddItem = false }
+                    } else if isMultiSelectMode {
                         toggleMultiSelect()
                     } else if !searchText.isEmpty {
-                        withAnimation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.7)) { searchText = "" }
-                    } else {
-                        NSApp.keyWindow?.close()
+                        withAnimation(reduceMotion ? nil : MochiSpring.standard.animation) { searchText = "" }
+                    } else if let panel = NSApp.keyWindow as? FloatingPanel {
+                        panel.requestClose()
                     }
                 },
                 onTabPressed: { cycleFilter() },
                 onSpacePressed: {
-                    if let idx = focusedIndex, idx < filteredItems.count {
+                    guard !search.isReplacing else { return }
+                    if let idx = actionIndex {
                         let item = filteredItems[idx]
                         withItemUnlocked(item) { previewItem = item }
                     } else if let hovered = RowHoverTracker.shared.itemID,
@@ -482,68 +642,24 @@ struct MenuBarView: View {
                     }
                 },
                 onEditPressed: {
-                    if let idx = focusedIndex, idx < filteredItems.count {
+                    guard !search.isReplacing else { return }
+                    if let idx = actionIndex {
                         let item = filteredItems[idx]
                         guard item.type != .image else { return }
                         withItemUnlocked(item) { editingItem = item }
                     }
                 }
             ))
-            
-            Divider().opacity(0.6)
-
-            HStack(spacing: 6) {
-                if isMultiSelectMode {
-                    Text(lang.l("multiselect.count", selectedItemIDs.count))
-                        .font(.system(size: 11, weight: .medium, design: .rounded))
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
-                    Spacer()
-                    HStack(spacing: 6) {
-                        if selectedItemIDs.count == 2 {
-                            BottomBarButton(icon: "arrow.left.arrow.right", label: lang.l("multiselect.compare")) {
-                                let ordered = selectionOrder.compactMap { id in
-                                    filteredItems.first { $0.id == id }
-                                }
-                                guard ordered.count == 2 else {
-                                    let selected = filteredItems.filter { selectedItemIDs.contains($0.id) }
-                                    guard selected.count == 2 else { return }
-                                    diffPair = DiffPair(itemA: selected[0], itemB: selected[1])
-                                    return
-                                }
-                                diffPair = DiffPair(itemA: ordered[0], itemB: ordered[1])
-                            }
-                            .font(.system(size: 11, weight: .medium))
-                        }
-                        BottomBarButton(icon: "arrow.triangle.merge", label: lang.l("multiselect.merge")) { mergeAndCopySelected() }
-                            .font(.system(size: 11, weight: .medium))
-                            .disabled(selectedItemIDs.isEmpty)
-                        BottomBarButton(icon: "xmark", label: lang.l("button.cancel")) { toggleMultiSelect() }
-                            .font(.system(size: 11, weight: .medium))
-                    }
-                } else {
-                    Text(resultCount)
-                        .font(.system(size: 11, weight: .medium, design: .rounded))
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
-                        .layoutPriority(1)
-                    ShelfKey(text: HotKeyManager.shared.mainHotKey.displayString)
-                        .fixedSize()
-                        .help(lang.l("hotkey.main"))
-                    Spacer(minLength: 0)
-                    HStack(spacing: 2) {
-                        BottomBarButton(icon: "plus.circle", label: lang.l("history.add")) { showAddItem = true }
-                            .keyboardShortcut("n", modifiers: .command)
-                        BottomBarButton(icon: "checklist", label: lang.l("multiselect.title")) { toggleMultiSelect() }
-                    }
-                }
+            .overlay(alignment: .bottom) {
+                bottomToolbar
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { toolbarInset = $0 }
             }
-            .padding(.horizontal, 14)
-            .lineLimit(1)
-            .padding(.vertical, 7)
         }
         .frame(minWidth: 300, maxWidth: .infinity)
         .onAppear {
+            hoveredID = nil
+            committedID = nil
+            expanded = true
             searchText = ""
             focusedIndex = nil
             filterType = .all
@@ -559,6 +675,8 @@ struct MenuBarView: View {
             }
         }
         .onDisappear {
+            keyboardFocus = false
+            expanded = false
             search.dismiss()
             clipboardManager.cancelThumbnailPrefetch()
         }
@@ -577,11 +695,10 @@ struct MenuBarView: View {
             let previous = lastRevision
             lastRevision = revision
             guard let previous, previous != revision else { return }
-            search.cancel()
             try? await Task.sleep(nanoseconds: 50_000_000)
             guard !Task.isCancelled else { return }
             cachedAppFilters = ClipboardPanelSearch.appFilters(from: clipboardManager.items)
-            updateFilteredItems()
+            updateFilteredItems(reset: search.isReplacing)
         }
         .popupWindow(item: $previewItem, size: WindowLayout.previewSize) { item in
             PreviewSheet(
@@ -598,16 +715,19 @@ struct MenuBarView: View {
             }
         }
         .popupWindow(isPresented: $showAddItem, size: WindowLayout.editorSize) {
-            AddHistoryItemSheet(clipboardManager: clipboardManager) { item in
+            AddHistoryItemSheet(clipboardManager: clipboardManager, draft: draft) { item in
                 searchText = ""
                 filterType = .all
                 addedItemID = item.id
+                draft = AddHistoryDraft()
                 showAddItem = false
             }
         }
         .task(id: addedItemID) {
             guard let id = addedItemID else { return }
             defer { if addedItemID == id { addedItemID = nil } }
+            fitResults(nil)
+            keyboardFocus = true
             let index = search.reveal(id, in: clipboardManager.items)
             focusedIndex = index
             await Task.yield()
@@ -617,7 +737,7 @@ struct MenuBarView: View {
         .alert(lang.l("settings.clearAllConfirm"), isPresented: $showClearConfirm) {
             Button(lang.l("button.cancel"), role: .cancel) {}
             Button(lang.l("button.clear"), role: .destructive) {
-                withAnimation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.75)) { clipboardManager.clearAll() }
+                withAnimation(reduceMotion ? nil : MochiSpring.standard.animation) { clipboardManager.clearAll() }
             }
         }
         .popupWindow(item: $diffPair) { pair in

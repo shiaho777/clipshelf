@@ -2,10 +2,10 @@ import SwiftUI
 import AppKit
 
 enum WindowLayout {
-    static let mainPanelSize = CGSize(width: 340, height: 480)
-    static let popupSize = CGSize(width: 360, height: 440)
-    static let previewSize = CGSize(width: 400, height: 380)
-    static let editorSize = CGSize(width: 380, height: 400)
+    static let mainPanelSize = CGSize(width: 466, height: 478)
+    static let popupSize = CGSize(width: 436, height: 508)
+    static let previewSize = CGSize(width: 482, height: 440)
+    static let editorSize = CGSize(width: 446, height: 450)
 }
 
 enum PopupPlacement {
@@ -46,6 +46,7 @@ enum PopupPlacement {
 }
 
 private final class PopupPanel: NSPanel {
+    var originOnScreen: CGPoint?
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
 
@@ -74,7 +75,7 @@ enum PopupPresentation {
         panel.alphaValue = 0
         panel.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
-        panel.animateClipboardContent(appearing: true)
+        panel.animateClipboardContent(appearing: true, source: (panel as? PopupPanel)?.originOnScreen)
         NSAnimationContext.runAnimationGroup { ctx in
             ctx.duration = ShelfMotion.open
             ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
@@ -87,7 +88,7 @@ enum PopupPresentation {
             panel.close()
             return
         }
-        panel.animateClipboardContent(appearing: false)
+        panel.animateClipboardContent(appearing: false, source: (panel as? PopupPanel)?.originOnScreen)
         NSAnimationContext.runAnimationGroup({ ctx in
             ctx.duration = ShelfMotion.close
             ctx.timingFunction = CAMediaTimingFunction(name: .easeIn)
@@ -157,7 +158,9 @@ private struct BoolPopupWindowPresenter<PopupContent: View>: NSViewRepresentable
         let content: () -> PopupContent
         weak var anchorView: NSView?
         var window: PopupPanel?
-        var isClosingProgrammatically = false
+        var motion = MochiDialogMotion()
+        var timer: Timer?
+        var lastFrame = 0.0
 
         init(isPresented: Binding<Bool>, size: CGSize, content: @escaping () -> PopupContent) {
             self.isPresented = isPresented
@@ -174,11 +177,17 @@ private struct BoolPopupWindowPresenter<PopupContent: View>: NSViewRepresentable
             let rootView = AnyView(
                 content()
                     .environment(\.popupWindowDismiss) { [weak self] in
-                        self?.closeWindow()
+                        self?.isPresented.wrappedValue = false
                     }
             )
 
             if let window {
+                if motion.closing {
+                    motion.reverse()
+                    window.ignoresMouseEvents = false
+                    window.makeKeyAndOrderFront(nil)
+                    animate(window)
+                }
                 (window.contentViewController as? NSHostingController<AnyView>)?.rootView = rootView
                 if !window.isVisible {
                     window.makeKeyAndOrderFront(nil)
@@ -195,6 +204,7 @@ private struct BoolPopupWindowPresenter<PopupContent: View>: NSViewRepresentable
             )
             panel.titleVisibility = .hidden
             panel.titlebarAppearsTransparent = true
+            panel.titlebarSeparatorStyle = .none
             panel.isMovableByWindowBackground = true
             panel.hidesOnDeactivate = false
             panel.isFloatingPanel = true
@@ -204,8 +214,8 @@ private struct BoolPopupWindowPresenter<PopupContent: View>: NSViewRepresentable
             panel.delegate = self
             panel.isReleasedWhenClosed = false
             panel.hasShadow = true
-            panel.backgroundColor = .windowBackgroundColor
-            panel.isOpaque = true
+            panel.backgroundColor = .clear
+            panel.isOpaque = false
             let controller = NSHostingController(rootView: rootView)
             controller.sizingOptions = []
             panel.contentViewController = controller
@@ -223,28 +233,64 @@ private struct BoolPopupWindowPresenter<PopupContent: View>: NSViewRepresentable
             }
 
             window = panel
-            PopupPresentation.present(panel)
+            motion = MochiDialogMotion()
+            panel.alphaValue = 0
+            panel.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            panel.contentView?.layoutSubtreeIfNeeded()
+            panel.contentView?.wantsLayer = true
+            animate(panel)
+        }
+
+        func animate(_ panel: PopupPanel) {
+            timer?.invalidate()
+            lastFrame = CACurrentMediaTime()
+            guard !render(panel, delta: 0) else { return }
+            let fps = min(120, max(60, panel.screen?.maximumFramesPerSecond ?? 60))
+            let interval = 1 / Double(fps)
+            let timer = Timer(timeInterval: interval, repeats: true) { [weak self, weak panel] timer in
+                guard let self, let panel, self.window === panel else {
+                    timer.invalidate()
+                    return
+                }
+                let now = CACurrentMediaTime()
+                let delta = min(now - self.lastFrame, interval * 2)
+                self.lastFrame = now
+                if self.render(panel, delta: delta) { timer.invalidate() }
+            }
+            self.timer = timer
+            RunLoop.main.add(timer, forMode: .common)
+        }
+
+        func render(_ panel: PopupPanel, delta: TimeInterval) -> Bool {
+            let done = motion.advance(by: delta, reduced: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+            let scale = done ? 1 : motion.scale
+            if let layer = panel.contentView?.layer {
+                let x = (0.5 - layer.anchorPoint.x) * layer.bounds.width * (1 - scale)
+                let y = (0.5 - layer.anchorPoint.y) * layer.bounds.height * (1 - scale)
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                layer.setAffineTransform(CGAffineTransform(translationX: x, y: y).scaledBy(x: scale, y: scale))
+                CATransaction.commit()
+            }
+            panel.alphaValue = done ? (motion.closing ? 0 : 1) : motion.alpha
+            if done && motion.closing { panel.close() }
+            return done
         }
 
         func closeWindow() {
-            guard let window else { return }
-            isClosingProgrammatically = true
-            PopupPresentation.dismiss(window)
+            guard let window, !motion.closing else { return }
+            motion.reverse()
+            window.ignoresMouseEvents = true
+            animate(window)
         }
 
         func windowWillClose(_ notification: Notification) {
+            timer?.invalidate()
+            timer = nil
             window = nil
-            let shouldResetBinding = isPresented.wrappedValue
-            let programmatic = isClosingProgrammatically
-            isClosingProgrammatically = false
-            if shouldResetBinding {
-                DispatchQueue.main.async {
-                    self.isPresented.wrappedValue = false
-                }
-            } else if programmatic {
-                DispatchQueue.main.async {
-                    self.isPresented.wrappedValue = false
-                }
+            if isPresented.wrappedValue {
+                DispatchQueue.main.async { self.isPresented.wrappedValue = false }
             }
         }
     }
@@ -262,11 +308,16 @@ private struct BoolPopupWindowPresenter<PopupContent: View>: NSViewRepresentable
     func updateNSView(_ nsView: NSView, context: Context) {
         context.coordinator.anchorView = nsView
         context.coordinator.isPresented = $isPresented
-        context.coordinator.updateWindow()
+        guard isPresented || context.coordinator.window != nil else { return }
+        DispatchQueue.main.async { [weak coordinator = context.coordinator] in
+            guard let coordinator, coordinator.anchorView?.window != nil else { return }
+            coordinator.updateWindow()
+        }
     }
 
     static func dismantleNSView(_ nsView: NSView, coordinator: Coordinator) {
-        coordinator.closeWindow()
+        coordinator.anchorView = nil
+        coordinator.window?.close()
     }
 }
 
@@ -281,6 +332,7 @@ private struct ItemPopupWindowPresenter<Item: Identifiable, PopupContent: View>:
         let content: (Item) -> PopupContent
         weak var anchorView: NSView?
         var window: PopupPanel?
+        var isDismissing = false
         var presentedItemID: Item.ID?
 
         init(item: Binding<Item?>, size: CGSize, content: @escaping (Item) -> PopupContent) {
@@ -303,6 +355,7 @@ private struct ItemPopupWindowPresenter<Item: Identifiable, PopupContent: View>:
             )
 
             if let window {
+                guard !isDismissing else { return }
                 presentedItemID = itemValue.id
                 (window.contentViewController as? NSHostingController<AnyView>)?.rootView = rootView
                 if !window.isVisible {
@@ -320,6 +373,7 @@ private struct ItemPopupWindowPresenter<Item: Identifiable, PopupContent: View>:
             )
             panel.titleVisibility = .hidden
             panel.titlebarAppearsTransparent = true
+            panel.titlebarSeparatorStyle = .none
             panel.isMovableByWindowBackground = true
             panel.hidesOnDeactivate = false
             panel.isFloatingPanel = true
@@ -329,8 +383,8 @@ private struct ItemPopupWindowPresenter<Item: Identifiable, PopupContent: View>:
             panel.delegate = self
             panel.isReleasedWhenClosed = false
             panel.hasShadow = true
-            panel.backgroundColor = .windowBackgroundColor
-            panel.isOpaque = true
+            panel.backgroundColor = .clear
+            panel.isOpaque = false
             let controller = NSHostingController(rootView: rootView)
             controller.sizingOptions = []
             panel.contentViewController = controller
@@ -347,18 +401,25 @@ private struct ItemPopupWindowPresenter<Item: Identifiable, PopupContent: View>:
                 panel.level = .floating
             }
 
+            if let parent = anchorView?.window as? FloatingPanel, let id = itemValue.id as? UUID,
+               let view = parent.pressTargets.allObjects.first(where: { $0.itemID == id }) {
+                let center = CGPoint(x: view.bounds.midX, y: view.bounds.midY)
+                panel.originOnScreen = parent.convertPoint(toScreen: view.convert(center, to: nil))
+            }
             presentedItemID = itemValue.id
             window = panel
             PopupPresentation.present(panel)
         }
 
         func closeWindow() {
-            guard let window else { return }
+            guard let window, !isDismissing else { return }
+            isDismissing = true
             PopupPresentation.dismiss(window)
         }
 
         func windowWillClose(_ notification: Notification) {
             window = nil
+            isDismissing = false
             presentedItemID = nil
             if item.wrappedValue != nil {
                 DispatchQueue.main.async {
@@ -381,10 +442,15 @@ private struct ItemPopupWindowPresenter<Item: Identifiable, PopupContent: View>:
     func updateNSView(_ nsView: NSView, context: Context) {
         context.coordinator.anchorView = nsView
         context.coordinator.item = $item
-        context.coordinator.updateWindow()
+        guard item != nil || context.coordinator.window != nil else { return }
+        DispatchQueue.main.async { [weak coordinator = context.coordinator] in
+            guard let coordinator, coordinator.anchorView?.window != nil else { return }
+            coordinator.updateWindow()
+        }
     }
 
     static func dismantleNSView(_ nsView: NSView, coordinator: Coordinator) {
+        coordinator.anchorView = nil
         coordinator.closeWindow()
     }
 }
@@ -393,7 +459,7 @@ extension View {
     func standardPopupLayout(size: CGSize = WindowLayout.popupSize) -> some View {
         self
             .frame(width: size.width, height: size.height)
-            .background(DesignSystem.panel)
+            .modifier(ShelfSurface(radius: 28))
             .ignoresSafeArea(.container, edges: .top)
             .background(
                 WindowConfigurator { window in
@@ -423,24 +489,22 @@ extension View {
     func standardEditorSurface(cornerRadius: CGFloat = DesignSystem.Radius.editor) -> some View {
         self
             .scrollContentBackground(.hidden)
-            .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            .clipShape(MochiRectangle(radius: cornerRadius))
             .shelfSurface(radius: cornerRadius)
     }
 }
 
 enum DesignSystem {
-    static let panel = Color(nsColor: NSColor(name: nil) { appearance in
-        if appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua {
-            return NSColor(srgbRed: 0.13, green: 0.14, blue: 0.17, alpha: 1)
-        }
-        return NSColor(srgbRed: 0.953, green: 0.96, blue: 0.977, alpha: 1)
-    })
+    static let ink = Color.shelf(0x122959, 0xe4eaff)
+    static let secondary = Color.shelf(0x536484, 0xbec8e2)
+    static let field = Color.shelf(0xe1e1ea, 0x303544)
+    static let card = Color.shelf(0xffffff, 0x262b39)
 
     enum Radius {
-        static let badge: CGFloat = 5
-        static let control: CGFloat = 8
-        static let card: CGFloat = 11
-        static let editor: CGFloat = 12
+        static let badge: CGFloat = 8
+        static let control: CGFloat = 14
+        static let card: CGFloat = 17
+        static let editor: CGFloat = 18
     }
 
     enum Spacing {
@@ -454,7 +518,7 @@ enum DesignSystem {
     }
 
     enum FontSize {
-        static let sheetTitle: CGFloat = 15
+        static let sheetTitle: CGFloat = 19
         static let body: CGFloat = 13
         static let secondary: CGFloat = 12
         static let caption: CGFloat = 11
@@ -463,7 +527,7 @@ enum DesignSystem {
 
     enum Header {
         static let horizontalPadding: CGFloat = 20
-        static let verticalPadding: CGFloat = 10
+        static let verticalPadding: CGFloat = 16
         static let closeIconSize: CGFloat = 12
         static let actionIconSize: CGFloat = 14
     }
@@ -484,12 +548,12 @@ struct ShelfButtonStyle: ButtonStyle {
         configuration.label
             .contentShape(Rectangle())
             .background {
-                RoundedRectangle(cornerRadius: DesignSystem.Radius.control, style: .continuous)
+                MochiRectangle(radius: DesignSystem.Radius.control)
                     .fill(selected ? Color.accentColor.opacity(0.16) : Color.primary.opacity(configuration.isPressed ? 0.13 : hovered ? 0.075 : 0))
             }
             .opacity(enabled ? 1 : 0.45)
             .scaleEffect(!reduceMotion && configuration.isPressed ? 0.96 : 1)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.1), value: configuration.isPressed)
+            .animation(reduceMotion ? nil : (configuration.isPressed ? MochiSpring.down : .release).animation, value: configuration.isPressed)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hovered)
             .onHover { hovered = $0 }
     }
@@ -501,30 +565,42 @@ struct ShelfTab: View {
     let selected: Bool
     let namespace: Namespace.ID
     var compact = false
+    var filter = false
     let action: () -> Void
+    @Environment(\.shelfTheme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduced
 
     var body: some View {
         Button(action: action) {
             HStack(spacing: 5) {
-                if !compact {
+                if filter && selected {
+                    Image(systemName: "checkmark").font(.system(size: 12, weight: .bold))
+                        .transition(.scale.combined(with: .opacity))
+                } else if !compact && !filter {
                     Image(systemName: icon)
-                        .font(.system(size: 12, weight: .medium))
+                        .symbolRenderingMode(.palette)
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(selected ? theme.onPrimary : DesignSystem.ink, selected ? theme.onPrimary : DesignSystem.ink)
                 }
                 Text(title)
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.system(size: compact ? 12 : 14, weight: .medium))
+                    .minimumScaleFactor(0.82)
                     .lineLimit(1)
             }
-            .foregroundStyle(selected ? Color.accentColor : Color.secondary)
-            .frame(maxWidth: .infinity, minHeight: 29)
+            .foregroundStyle(selected ? theme.onPrimary : DesignSystem.ink)
+            .padding(.horizontal, filter ? (compact ? 9 : 14) : 3)
+            .frame(maxWidth: filter ? nil : .infinity, minHeight: compact ? 31 : 34)
             .background {
                 if selected {
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(Color.accentColor.opacity(0.14))
+                    MochiRectangle(radius: 18)
+                        .fill(theme.primary)
                         .matchedGeometryEffect(id: "selection", in: namespace)
                 }
             }
+            .background(DesignSystem.field, in: MochiRectangle(radius: 18))
         }
         .buttonStyle(ShelfButtonStyle())
+        .animation(reduced ? nil : MochiSpring.control.animation, value: selected)
         .accessibilityLabel(title)
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
@@ -547,9 +623,7 @@ struct ShelfKey: View {
 
 extension View {
     func shelfSurface(radius: CGFloat = DesignSystem.Radius.card) -> some View {
-        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-        return background(Color(NSColor.controlBackgroundColor).opacity(0.62), in: shape)
-            .overlay(shape.strokeBorder(Color.primary.opacity(0.075), lineWidth: 1).allowsHitTesting(false))
+        background(DesignSystem.card, in: MochiRectangle(radius: radius))
     }
 }
 
@@ -587,10 +661,11 @@ struct SheetHeader<Trailing: View>: View {
                     .accessibilityLabel(LanguageManager.shared.l("button.cancel"))
                 }
             }
+            .foregroundStyle(DesignSystem.ink)
             .padding(.horizontal, DesignSystem.Header.horizontalPadding)
             .padding(.vertical, DesignSystem.Header.verticalPadding)
 
-            Divider().opacity(0.6)
+
         }
     }
 }
@@ -604,7 +679,8 @@ struct SheetHeaderIconButton: View {
         Button(action: action) {
             Image(systemName: icon)
                 .font(.system(size: DesignSystem.Header.actionIconSize))
-                .foregroundStyle(.secondary)
+                .symbolRenderingMode(.palette)
+                .foregroundStyle(DesignSystem.secondary, DesignSystem.secondary)
                 .frame(width: 28, height: 28)
         }
         .buttonStyle(ShelfButtonStyle())
@@ -618,14 +694,14 @@ struct SheetFooter<Content: View>: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Divider().opacity(0.6)
+
             HStack(spacing: DesignSystem.Spacing.lg) {
                 content()
             }
             .padding(.horizontal, DesignSystem.Footer.horizontalPadding)
             .controlSize(.regular)
             .padding(.vertical, DesignSystem.Footer.verticalPadding)
-            .background(Color.primary.opacity(0.025))
+            .buttonStyle(ShelfButtonStyle())
         }
     }
 }
@@ -637,13 +713,13 @@ struct SearchField: View {
 
         var iconSize: CGFloat {
             switch self {
-            case .regular: return 14
+            case .regular: return 16
             case .compact: return 12
             }
         }
         var fontSize: CGFloat {
             switch self {
-            case .regular: return 14
+            case .regular: return 16
             case .compact: return 13
             }
         }
@@ -654,7 +730,7 @@ struct SearchField: View {
             }
         }
         var height: CGFloat {
-            self == .regular ? 40 : 34
+            self == .regular ? 48 : 38
         }
     }
 
@@ -698,18 +774,19 @@ struct SearchField: View {
         }
         .padding(.horizontal, size.horizontalPadding)
         .frame(height: size.height)
-        .shelfSurface(radius: DesignSystem.Radius.editor)
+        .background(DesignSystem.field, in: MochiRectangle(radius: size.height / 2))
         .overlay {
-            RoundedRectangle(cornerRadius: DesignSystem.Radius.editor, style: .continuous)
-                .strokeBorder(isFocused ? Color.accentColor.opacity(0.72) : Color.primary.opacity(isHovered ? 0.15 : 0), lineWidth: 1.5)
+            Capsule()
+                .strokeBorder(Color.accentColor.opacity(isHovered ? 0.35 : 0), lineWidth: 1)
                 .allowsHitTesting(false)
         }
+        .scaleEffect(reduceMotion || systemReduceMotion || isFocused ? 1 : 0.985)
         .contentShape(Rectangle())
         .onTapGesture { (focus ?? $localFocus).wrappedValue = true }
-        .padding(.horizontal, size == .regular ? DesignSystem.Spacing.lg : DesignSystem.Spacing.md)
-        .padding(.vertical, size == .regular ? 4 : 7)
+        .padding(.horizontal, size == .regular ? 0 : DesignSystem.Spacing.md)
+        .padding(.vertical, size == .regular ? 0 : 7)
         .onHover { isHovered = $0 }
-        .animation(reduceMotion || systemReduceMotion ? nil : .easeOut(duration: 0.15), value: isFocused)
+        .animation(reduceMotion || systemReduceMotion ? nil : MochiSpring.control.animation, value: isFocused)
         .animation(reduceMotion || systemReduceMotion ? nil : .easeOut(duration: 0.15), value: isHovered)
     }
 }

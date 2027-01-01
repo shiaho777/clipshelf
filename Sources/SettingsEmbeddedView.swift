@@ -17,8 +17,8 @@ struct SettingsEmbeddedView: View {
     var body: some View {
         VStack(spacing: 0) {
             Text(lang.l("settings.title"))
-                .font(.system(size: 13, weight: .semibold))
-                .frame(maxWidth: .infinity, minHeight: 38)
+                .font(.system(size: 20, weight: .bold))
+                .frame(maxWidth: .infinity, minHeight: 61)
                 .overlay(alignment: .trailing) {
                     Button(action: onBack) {
                         Label(lang.l("button.back"), systemImage: "chevron.left")
@@ -31,25 +31,25 @@ struct SettingsEmbeddedView: View {
                     .padding(.trailing, 10)
                 }
             GeometryReader { proxy in
-                HStack(spacing: 2) {
+                HStack(spacing: 6) {
                     ForEach(sectionKeys.indices, id: \.self) { i in
                         ShelfTab(
                             title: lang.l(sectionKeys[i]), icon: sectionIcons[i], selected: section == i,
-                            namespace: sectionAnimation, compact: proxy.size.width < 320
+                            namespace: sectionAnimation, compact: proxy.size.width < 400
                         ) {
                             guard section != i else { return }
                             forward = i > section
-                            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
+                            withAnimation(reduceMotion ? nil : MochiSpring.standard.animation) {
                                 section = i
                             }
                         }
                     }
                 }
             }
-            .frame(height: 29)
+            .frame(height: 36)
             .padding(.horizontal, 12)
             .padding(.bottom, 9)
-            Divider().opacity(0.6)
+
             ScrollView {
                 SettingsView(clipboardManager: clipboardManager, section: section)
                     .accessibilityIdentifier("settingsView")
@@ -58,12 +58,12 @@ struct SettingsEmbeddedView: View {
             .transition(contentTransition)
         }
         .clipped()
-        .transition(.opacity)
+        .transition(reduceMotion ? .identity : .move(edge: .trailing).combined(with: .opacity))
     }
 
     private var contentTransition: AnyTransition {
         guard !reduceMotion else { return .identity }
-        let offset: CGFloat = forward ? 14 : -14
+        let offset: CGFloat = forward ? 38 : -38
         return .asymmetric(
             insertion: .offset(x: offset).combined(with: .opacity),
             removal: .offset(x: -offset).combined(with: .opacity)
@@ -78,7 +78,7 @@ struct SettingsSectionStack<Content: View>: View {
         VStack(spacing: 16) {
             content()
         }
-        .padding(.horizontal, 14)
+        .padding(.horizontal, 17)
         .padding(.vertical, 12)
     }
 }
@@ -95,7 +95,8 @@ struct SettingsRow<Control: View>: View {
             if let icon {
                 Image(systemName: icon)
                     .foregroundStyle(Color.accentColor)
-                    .frame(width: 18)
+                    .frame(width: 30, height: 30)
+                    .background(Color.accentColor.opacity(0.11), in: MochiRectangle(radius: 10))
             }
             VStack(alignment: .leading, spacing: 2) {
                 Text(label)
@@ -109,14 +110,14 @@ struct SettingsRow<Control: View>: View {
             }
             Spacer(minLength: DesignSystem.Spacing.lg)
             control()
-                .toggleStyle(.switch)
+                .toggleStyle(MochiSwitch())
                 .controlSize(.small)
                 .accessibilityLabel(label)
                 .fixedSize()
                 .frame(width: controlWidth, alignment: .trailing)
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 9)
+        .padding(.vertical, 11)
         .frame(minHeight: 40)
     }
 }
@@ -136,8 +137,9 @@ struct SettingsCard<Content: View>: View {
                     }
                     Text(title)
                 }
-                .font(.system(size: 12, weight: .semibold))
-                .padding(.leading, 4)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(DesignSystem.ink)
+                .padding(.leading, 8)
                 .accessibilityAddTraits(.isHeader)
             }
             VStack(spacing: 0) {

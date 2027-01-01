@@ -6,6 +6,7 @@
 "time.justNow" = "刚刚";
 "history.add.full" = "历史记录已被置顶内容占满，请取消部分置顶或调高历史记录上限。";
 "history.add" = "新增";
+"history.add.collapse" = "收起新增窗口";
 "history.add.title" = "新增历史记录";
 "history.add.placeholder" = "在这里输入或粘贴文字";
 "history.add.drop" = "将图片拖到这里，或点按选择";
@@ -247,3 +248,10 @@
 "paste.authorize" = "授权自动粘贴";
 "paste.changed" = "剪贴板内容已更改，已取消自动粘贴。";
 "paste.manual" = "已复制。请确认输入位置后按 ⌘V 粘贴。";
+"theme.title" = "主题";
+"theme.ocean" = "海蓝";
+"theme.coast" = "日落";
+"theme.iris" = "鸢尾";
+"theme.mint" = "薄荷";
+"theme.system" = "系统";
+"panel.close" = "关闭面板";

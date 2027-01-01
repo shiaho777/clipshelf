@@ -1,15 +1,26 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
+final class AddHistoryDraft: ObservableObject {
+    @Published var isImage = false
+    @Published var text = ""
+    @Published var image: ManualHistoryImage?
+    var isSaving = false
+
+    func clear() {
+        text = ""
+        image = nil
+        isImage = false
+    }
+}
+
 struct AddHistoryItemSheet: View {
     let clipboardManager: ClipboardManager
-    let onAdded: (ClipboardItem) -> Void
     @ObservedObject private var lang = LanguageManager.shared
     @Environment(\.popupWindowDismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var isImage = false
-    @State private var text = ""
-    @State private var image: ManualHistoryImage?
+    @ObservedObject var draft: AddHistoryDraft
+    let onAdded: (ClipboardItem) -> Void
     @State private var showPicker = false
     @State private var targeted = false
     @State private var loading: Task<Void, Never>?
@@ -20,23 +31,23 @@ struct AddHistoryItemSheet: View {
 
     private var canAdd: Bool {
         guard saving == nil else { return false }
-        if !isImage { return ManualHistoryInput.hasContent(text) }
-        return image != nil && loading == nil && error != .invalidImage && error != .tooLarge
+        if !draft.isImage { return ManualHistoryInput.hasContent(draft.text) }
+        return draft.image != nil && loading == nil && error != .invalidImage && error != .tooLarge
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            SheetHeader(lang.l("history.add.title"), onClose: saving == nil ? { dismiss() } : nil)
+            SheetHeader(lang.l("history.add.title"), onClose: saving == nil ? { cancel() } : nil)
             VStack(spacing: 12) {
                 HStack(spacing: 4) {
-                    ShelfTab(title: lang.l("filter.text"), icon: "text.alignleft", selected: !isImage, namespace: tabs) {
+                    ShelfTab(title: lang.l("filter.text"), icon: "text.alignleft", selected: !draft.isImage, namespace: tabs) {
                         selectImage(false)
                     }
-                    ShelfTab(title: lang.l("filter.image"), icon: "photo", selected: isImage, namespace: tabs) {
+                    ShelfTab(title: lang.l("filter.image"), icon: "photo", selected: draft.isImage, namespace: tabs) {
                         selectImage(true)
                     }
                 }
-                if isImage {
+                if draft.isImage {
                     imageEditor
                 } else {
                     textEditor
@@ -52,19 +63,19 @@ struct AddHistoryItemSheet: View {
             .padding(16)
             .disabled(saving != nil)
             SheetFooter {
-                Button(lang.l("button.cancel")) { dismiss() }
+                Button(lang.l("button.cancel")) { cancel() }
                     .keyboardShortcut(.cancelAction)
                     .disabled(saving != nil)
                 Spacer()
                 if saving != nil { ProgressView().controlSize(.small) }
                 Button(lang.l("history.add.save"), action: save)
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(MochiFilledButton())
                     .keyboardShortcut(.return, modifiers: .command)
                     .disabled(!canAdd)
             }
         }
         .standardPopupLayout(size: WindowLayout.editorSize)
-        .onAppear { editing = !isImage }
+        .onAppear { editing = !draft.isImage }
         .onDisappear {
             loading?.cancel()
             saving?.cancel()
@@ -78,7 +89,7 @@ struct AddHistoryItemSheet: View {
     }
 
     private var textEditor: some View {
-        TextEditor(text: $text)
+        TextEditor(text: $draft.text)
             .font(.system(size: 14))
             .lineSpacing(3)
             .focused($editing)
@@ -86,7 +97,7 @@ struct AddHistoryItemSheet: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .standardEditorSurface()
             .overlay(alignment: .topLeading) {
-                if text.isEmpty {
+                if draft.text.isEmpty {
                     Text(lang.l("history.add.placeholder"))
                         .font(.system(size: 14))
                         .foregroundStyle(.secondary)
@@ -101,7 +112,7 @@ struct AddHistoryItemSheet: View {
                     .allowsHitTesting(false)
             }
             .accessibilityLabel(lang.l("history.add.placeholder"))
-            .onChange(of: text) { _ in if !isImage { error = nil } }
+            .onChange(of: draft.text) { _ in if !draft.isImage { error = nil } }
     }
 
     private var imageEditor: some View {
@@ -110,7 +121,7 @@ struct AddHistoryItemSheet: View {
                 Group {
                     if loading != nil {
                         ProgressView().controlSize(.small)
-                    } else if let image {
+                    } else if let image = draft.image {
                         VStack(spacing: 8) {
                             Image(decorative: image.preview, scale: 1)
                                 .resizable()
@@ -152,7 +163,7 @@ struct AddHistoryItemSheet: View {
                 return true
             } isTargeted: { targeted = $0 }
             HStack(spacing: 12) {
-                Button(lang.l(image == nil ? "history.add.choose" : "history.add.replace")) { showPicker = true }
+                Button(lang.l(draft.image == nil ? "history.add.choose" : "history.add.replace")) { showPicker = true }
                 Button(lang.l("history.add.paste")) {
                     do {
                         load(try .pasted(from: .general))
@@ -166,12 +177,12 @@ struct AddHistoryItemSheet: View {
     }
 
     private func selectImage(_ value: Bool) {
-        guard value != isImage else { return }
+        guard value != draft.isImage else { return }
         loading?.cancel()
         loading = nil
         error = nil
-        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.16)) {
-            isImage = value
+        withAnimation(reduceMotion ? nil : MochiSpring.control.animation) {
+            draft.isImage = value
         }
         editing = !value
     }
@@ -186,24 +197,33 @@ struct AddHistoryItemSheet: View {
             guard !Task.isCancelled else { return }
             loading = nil
             switch result {
-            case .success(let loaded): image = loaded
+            case .success(let loaded): draft.image = loaded
             case .failure(let reason): error = reason as? ManualHistoryError ?? .invalidImage
             }
         }
     }
 
+    private func cancel() {
+        dismiss()
+        draft.clear()
+    }
+
     private func save() {
         guard canAdd else { return }
         let input: ManualHistoryInput
-        if isImage {
-            guard let image else { return }
+        if draft.isImage {
+            guard let image = draft.image else { return }
             input = .image(image)
         } else {
-            input = .text(text)
+            input = .text(draft.text)
         }
         error = nil
+        draft.isSaving = true
         saving = Task { @MainActor in
-            defer { saving = nil }
+            defer {
+                saving = nil
+                draft.isSaving = false
+            }
             do {
                 let item = try await clipboardManager.addManualItem(input)
                 onAdded(item)

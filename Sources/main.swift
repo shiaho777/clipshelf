@@ -26,6 +26,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var isPanelAnimating = false
     private let navigation = PanelNavigation()
     private var pendingSettings = false
+    private var reopenAfterClose = false
     private let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "ClipShelf", category: "App")
 
     private let minPanelSize = NSSize(width: 300, height: 400)
@@ -111,7 +112,14 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         )
         panel.isReleasedWhenClosed = false
         panel.isRestorable = false
-        panel.standardWindowButton(.closeButton)?.isEnabled = true
+        panel.preferredHeight = savedSize.height
+        panel.titlebarSeparatorStyle = .none
+        panel.backgroundColor = .clear
+        panel.isOpaque = false
+        panel.hasShadow = true
+        for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+            panel.standardWindowButton(button)?.isHidden = true
+        }
         panel.standardWindowButton(.miniaturizeButton)?.isEnabled = false
         panel.standardWindowButton(.zoomButton)?.isEnabled = false
         panel.titlebarAppearsTransparent = true
@@ -129,7 +137,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 onAction: { [weak self] item, action in
                     self?.copyFromPanel(item, action: action) ?? false
                 },
-                navigation: navigation
+                navigation: navigation,
+                fitResults: { [weak panel] count in panel?.fitResults(count) }
             )
             .environmentObject(FrontmostAppInfo.shared)
         )
@@ -188,11 +197,18 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             statusItemController.popUpMenu()
             return
         }
-        if panel?.isVisible == true {
+        if isPanelAnimating {
+            reopenAfterClose.toggle()
+        } else if panel?.isVisible == true {
             hidePanel()
         } else {
             showPanel()
         }
+    }
+
+    func windowDidEndLiveResize(_ notification: Notification) {
+        guard let resized = notification.object as? FloatingPanel, resized === panel else { return }
+        resized.rememberResize()
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
@@ -227,7 +243,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let panelSize = panel.frame.size
         let x = buttonRect.midX - panelSize.width / 2
         let y = buttonRect.minY - panelSize.height - 4
-        panel.setFrameOrigin(NSPoint(x: x, y: y))
+        let screen = button.window?.screen?.visibleFrame ?? PopupPlacement.screenFrame(for: buttonRect)
+        panel.setFrameOrigin(PopupPlacement.clamp(origin: NSPoint(x: x, y: y), size: panelSize, within: screen))
 
         panel.alphaValue = 0
         panel.makeKeyAndOrderFront(nil)
@@ -264,7 +281,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func hidePanel(afterClose: (() -> Void)? = nil) {
         guard let panel, panel.isVisible, !isPanelAnimating else { return }
         isPanelAnimating = true
-        savePanelSize(panel.frame.size)
+        savePanelSize(CGSize(width: panel.frame.width, height: panel.preferredHeight))
         if let monitor = clickMonitor {
             NSEvent.removeMonitor(monitor)
             clickMonitor = nil
@@ -285,9 +302,13 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 if self.panel != nil {
                     panel.alphaValue = 1
                 }
+                let reopen = self.reopenAfterClose
+                self.reopenAfterClose = false
                 if self.pendingSettings {
                     self.pendingSettings = false
                     self.openSettings()
+                } else if reopen {
+                    self.showPanel()
                 } else {
                     afterClose?()
                 }
@@ -373,7 +394,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         render(
             MenuBarView(clipboardManager: clipboardManager),
-            size: NSSize(width: 340, height: 520),
+            size: WindowLayout.mainPanelSize,
             name: "preview-history.png"
         )
         render(
@@ -383,7 +404,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         )
         render(
             SettingsEmbeddedView(clipboardManager: clipboardManager, onBack: {}),
-            size: NSSize(width: 340, height: 520),
+            size: WindowLayout.mainPanelSize,
             name: "preview-settings.png"
         )
     }
@@ -412,7 +433,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         pendingPaste?.cancel()
-        if let panel, panel.isVisible { savePanelSize(panel.frame.size) }
+        if let panel, panel.isVisible { savePanelSize(CGSize(width: panel.frame.width, height: panel.preferredHeight)) }
         clipboardManager?.prepareForTermination()
     }
 
@@ -453,6 +474,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func loadPanelSize() -> NSSize {
         let w = UserDefaults.standard.double(forKey: "panelWidth")
         let h = UserDefaults.standard.double(forKey: "panelHeight")
+        if w == 340 && h == 480 { return defaultPanelSize }
         guard w >= minPanelSize.width, h >= minPanelSize.height else { return defaultPanelSize }
         return NSSize(
             width: min(w, maxPanelSize.width),

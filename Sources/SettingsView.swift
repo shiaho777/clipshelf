@@ -25,6 +25,7 @@ struct SettingsGeneralSectionPanel: View {
     @ObservedObject private var hotKeyManager = HotKeyManager.shared
     @StateObject private var settingsVM = SettingsViewModel()
 
+    @AppStorage(ShelfTheme.key) private var theme = ShelfTheme.ocean
     private let historyLimits = [500, 1000, 10_000, 50_000, 100_000, 0]
     private let hotWindowLimits = [500, 1_000, 2_000, 5_000, 10_000]
     private let cleanupOptions: [(key: String, value: Int)] = [
@@ -68,6 +69,38 @@ struct SettingsGeneralSectionPanel: View {
             }
             .onAppear {
                 settingsVM.loadLaunchAtLoginPreferenceIfNeeded()
+            }
+            SettingsCard(title: lang.l("theme.title"), icon: "paintpalette") {
+                HStack(spacing: 6) {
+                    ForEach(ShelfTheme.allCases, id: \.self) { option in
+                        Button {
+                            theme = option
+                        } label: {
+                            VStack(spacing: 5) {
+                                ZStack {
+                                    Circle().fill(option.primary).frame(width: 33, height: 33)
+                                    if option == .coast {
+                                        Image(systemName: "sun.horizon.fill").foregroundStyle(.yellow)
+                                    } else if option == .system {
+                                        Image(systemName: "macwindow").foregroundStyle(option.onPrimary)
+                                    }
+                                    if option == theme {
+                                        Circle().strokeBorder(option.primary, lineWidth: 2).frame(width: 41, height: 41)
+                                    }
+                                }
+                                .frame(height: 42)
+                                Text(lang.l("theme." + option.rawValue))
+                                    .font(.system(size: 11, weight: .medium))
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.8)
+                            }
+                            .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(ShelfButtonStyle())
+                        .accessibilityAddTraits(option == theme ? .isSelected : [])
+                    }
+                }
+                .padding(12)
             }
             SettingsCard(title: lang.l("settings.history.section"), icon: "clock.arrow.circlepath") {
                 SettingsRow(label: lang.l("settings.maxHistory"), controlWidth: pickerWidth) {

@@ -82,7 +82,7 @@ struct UpdateSectionView: View {
                 .foregroundStyle(.secondary)
         case .available:
             Button(lang.l("update.download")) { checker.startDownload() }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(MochiFilledButton())
                 .font(.system(size: DesignSystem.FontSize.secondary, weight: .medium))
         case .downloading:
             Button(lang.l("update.cancel")) { checker.cancelDownload() }
@@ -91,7 +91,7 @@ struct UpdateSectionView: View {
                 .foregroundStyle(.secondary)
         case .ready:
             Button(lang.l("update.install")) { checker.install() }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(MochiFilledButton())
                 .font(.system(size: DesignSystem.FontSize.secondary, weight: .medium))
         case .failed:
             Button(lang.l("update.retry")) { checker.checkForUpdates() }
