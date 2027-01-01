@@ -46,7 +46,7 @@ enum ClipboardHistoryMaintenance {
         var result: [UUID] = []
         result.reserveCapacity(min(limit, items.count))
         for item in items {
-            guard item.type == .image, item.ocrText == nil else { continue }
+            guard item.type == .image, item.ocrPayload == nil else { continue }
             result.append(item.id)
             if result.count == limit { break }
         }

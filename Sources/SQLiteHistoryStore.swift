@@ -575,7 +575,7 @@ final class SQLiteHistoryStore: ClipboardHistoryStore, @unchecked Sendable {
         hasher.combine(item.isPinned)
         hasher.combine(item.imageHash)
         hasher.combine(item.imageFileName)
-        hasher.combine(item.ocrText)
+        hasher.combine(item.ocrPayload)
         hasher.combine(item.sourceBundleID)
         hasher.combine(item.sourceAppName)
         hasher.combine(item.isSensitive)

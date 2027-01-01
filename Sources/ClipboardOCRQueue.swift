@@ -65,7 +65,7 @@ final class ClipboardOCRQueue {
             headIndex += 1
             pendingIDSet.remove(id)
             compactIfNeeded()
-            guard let item = itemProvider(id), item.type == .image, item.ocrText == nil else {
+            guard let item = itemProvider(id), item.type == .image, item.ocrPayload == nil else {
                 continue
             }
             isProcessing = true

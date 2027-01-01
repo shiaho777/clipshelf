@@ -167,7 +167,6 @@ final class ClipboardEmbeddingPolicyTests: XCTestCase {
         let lookup = index.lookup(in: rows)
         let previous = cache.vectors
         let removed = rows[129].id
-        cache.compactIfNeeded()
         cache.remove([removed])
         for _ in 0..<100 where !cache.vectors.values.allSatisfy(\.isMapped) {
             try await Task.sleep(nanoseconds: 10_000_000)

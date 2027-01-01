@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Changed
+- Reduce resident memory by storing single history matches without separate sets, compressing eligible text, rich text and OCR results losslessly, and reclaiming startup database pages and embedding buffers sooner.
 - Prefetch one nearby thumbnail while scrolling, reuse decoded images when mounting history cards, and limit redraws when a thumbnail arrives.
 - Reduce panel opening and keyboard navigation work, limit decoded thumbnails, and detach panel callbacks and image loads on dismissal.
 - Render long clipboard entries from a bounded preview and classify their full text for the code icon in the background. Avoid rebuilding unchanged cards as focus moves.
